@@ -5,6 +5,7 @@
 
 import 'package:flutter/material.dart';
 import '../services/api_service.dart';
+import '../services/auth_service.dart';
 
 class LedgerScreen extends StatefulWidget {
   final Map<String, dynamic>? initialState;
@@ -33,7 +34,9 @@ class _LedgerScreenState extends State<LedgerScreen> {
       _error = null;
     });
     try {
-      final data = await ApiService.getState();
+      final token = await AuthService.getToken();
+      if (token == null) return;
+      final data = await ApiService.getState(token: token);
       if (mounted) {
         setState(() {
           _state = data;
@@ -72,7 +75,9 @@ class _LedgerScreenState extends State<LedgerScreen> {
     );
     if (confirmed != true) return;
     try {
-      await ApiService.reset();
+      final token = await AuthService.getToken();
+      if (token == null) return;
+      await ApiService.reset(token: token);
       await _refresh();
     } catch (_) {
       if (mounted) {

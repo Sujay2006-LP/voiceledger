@@ -12,6 +12,13 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:http/http.dart' as http;
 
+class UnauthorizedException implements Exception {
+  final String message;
+  UnauthorizedException([this.message = 'Session expired. Please sign in again.']);
+  @override
+  String toString() => message;
+}
+
 class ApiService {
   // ---------------------------------------------------------------------------
   // Base URL
@@ -35,11 +42,31 @@ class ApiService {
   }
 
   static dynamic _parse(http.Response resp) {
-    final body = jsonDecode(resp.body);
+    final body = resp.body.isNotEmpty ? jsonDecode(resp.body) : {};
+    if (resp.statusCode == 401) {
+      final detail = body is Map ? (body['detail'] ?? 'Unauthorized') : 'Unauthorized';
+      throw UnauthorizedException(detail.toString());
+    }
     if (resp.statusCode >= 200 && resp.statusCode < 300) return body;
     // Extract detail field if present (FastAPI format).
-    final detail = body['detail'] ?? resp.body;
+    final detail = body is Map ? (body['detail'] ?? resp.body) : resp.body;
     throw detail is String ? detail : jsonEncode(detail);
+  }
+
+  /// Tiny offline preview parser — NEVER saves anything to the DB.
+  static Map<String, dynamic> offlineParse(String text) {
+    final lower = text.toLowerCase();
+    final numMatch = RegExp(r'\b\d+(\.\d+)?\b').firstMatch(lower);
+    final intent = lower.contains('baaki') || lower.contains('kitna')
+        ? 'query_or_credit'
+        : (lower.contains('diya') || lower.contains('paid')
+            ? 'sale_or_payment'
+            : 'unknown');
+    return {
+      'intent_guess': intent,
+      'number_found': numMatch?.group(0),
+      'note': 'Offline preview only — nothing saved.',
+    };
   }
 
   // ---------------------------------------------------------------------------

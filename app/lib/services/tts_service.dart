@@ -2,6 +2,7 @@
 // =====================================================================
 // Speaks prompts, answers, read-backs, and errors aloud, and awaits
 // completion so the hands-free listener can pause while speaking.
+// Respects Settings: voiceEnabled and speechRate.
 
 import 'package:flutter_tts/flutter_tts.dart';
 
@@ -9,13 +10,15 @@ class TtsService {
   final FlutterTts _tts = FlutterTts();
   bool _initialized = false;
   bool isSpeaking = false;
+  bool enabled = true;
+  double _speechRate = 0.5;
 
   Future<void> _init() async {
     if (_initialized) return;
     _initialized = true;
     try {
       await _tts.setLanguage('en-IN');
-      await _tts.setSpeechRate(0.5);
+      await _tts.setSpeechRate(_speechRate);
       await _tts.setPitch(1.0);
       await _tts.awaitSpeakCompletion(true);
     } catch (_) {
@@ -23,9 +26,17 @@ class TtsService {
     }
   }
 
+  /// Update speech rate from Settings (0.5..1.5 UI scale mapped to TTS 0.25..0.85).
+  Future<void> setSpeechRate(double uiRate) async {
+    _speechRate = (uiRate * 0.5).clamp(0.25, 0.9);
+    try {
+      await _tts.setSpeechRate(_speechRate);
+    } catch (_) {}
+  }
+
   /// Speak [text] and wait until speaking completes.
   Future<void> speak(String text) async {
-    if (text.trim().isEmpty) return;
+    if (!enabled || text.trim().isEmpty) return;
     await _init();
     isSpeaking = true;
     try {

@@ -22,7 +22,7 @@ This file imports db.py's _connect() so both use the same SQLite file.
 import sys, os
 sys.path.insert(0, os.path.dirname(__file__))
 
-from db import _connect, get_conn   # re-use the same DB file and row_factory
+from db import _connect, get_conn, _ensure_column   # re-use the same DB file and row_factory
 
 # ---------------------------------------------------------------------------
 # Schema DDL
@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS users (
     salt            TEXT    NOT NULL,
     failed_attempts INTEGER NOT NULL DEFAULT 0,
     locked_until    TEXT,                               -- ISO-8601 UTC or NULL
+    onboarded       INTEGER NOT NULL DEFAULT 0,         -- 0 = new user, 1 = onboarded
     created_at      TEXT    NOT NULL DEFAULT (datetime('now'))
 );
 """
@@ -55,10 +56,11 @@ _CREATE_SETTINGS = """
 CREATE TABLE IF NOT EXISTS settings (
     user_id      INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     language     TEXT    NOT NULL DEFAULT 'en',
+    wake_name    TEXT    NOT NULL DEFAULT 'Dora',
     wake_enabled INTEGER NOT NULL DEFAULT 0,     -- 0 = off, 1 = on
     strict_wake  INTEGER NOT NULL DEFAULT 1,     -- 1 = strict (requires filler)
     speech_rate  REAL    NOT NULL DEFAULT 1.0,
-    theme        TEXT    NOT NULL DEFAULT 'system'  -- 'system','light','dark','high_contrast'
+    theme        TEXT    NOT NULL DEFAULT 'system'  -- 'system','light','dark'
 );
 """
 
@@ -79,13 +81,17 @@ def init_auth_tables() -> None:
         conn.execute(_CREATE_SESSIONS)
         conn.execute(_CREATE_SETTINGS)
 
+        # Safe migrations for pre-existing volumes
+        _ensure_column(conn, "users", "onboarded", "INTEGER NOT NULL DEFAULT 0")
+        _ensure_column(conn, "settings", "wake_name", "TEXT NOT NULL DEFAULT 'Dora'")
+
         # Seed demo owner only when users table is completely empty.
         count = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
         if count == 0:
             pw_hash, salt = auth_module.hash_password("demo1234")
             conn.execute(
-                """INSERT INTO users (username, name, role, password_hash, salt)
-                   VALUES (?, ?, ?, ?, ?)""",
+                """INSERT INTO users (username, name, role, password_hash, salt, onboarded)
+                   VALUES (?, ?, ?, ?, ?, 1)""",
                 ("demo", "Demo Owner", "owner", pw_hash, salt),
             )
             # Insert default settings row for demo user.
@@ -127,7 +133,7 @@ def get_all_users() -> list[dict]:
     """Return all users (without password_hash/salt for safety)."""
     with get_conn() as conn:
         rows = conn.execute(
-            "SELECT id, username, name, role, failed_attempts, locked_until, created_at "
+            "SELECT id, username, name, role, onboarded, failed_attempts, locked_until, created_at "
             "FROM users ORDER BY created_at"
         ).fetchall()
     return [dict(r) for r in rows]
@@ -143,7 +149,7 @@ def create_user(username: str, name: str, role: str,
             (username, name, role, password_hash, salt),
         )
         row = conn.execute(
-            "SELECT id, username, name, role, created_at FROM users "
+            "SELECT id, username, name, role, onboarded, created_at FROM users "
             "WHERE username = ?", (username,)
         ).fetchone()
         # Create default settings row for the new user.
@@ -152,6 +158,12 @@ def create_user(username: str, name: str, role: str,
             (row["id"],),
         )
     return dict(row)
+
+
+def mark_user_onboarded(user_id: int) -> None:
+    """Mark a user as having completed Welcome + How-it-works onboarding."""
+    with get_conn() as conn:
+        conn.execute("UPDATE users SET onboarded = 1 WHERE id = ?", (user_id,))
 
 
 def update_password(user_id: int, password_hash: str, salt: str) -> None:
@@ -223,9 +235,9 @@ def get_settings(user_id: int) -> dict | None:
 def upsert_settings(user_id: int, **fields) -> dict:
     """
     Update any subset of settings fields.
-    Allowed keys: language, wake_enabled, strict_wake, speech_rate, theme.
+    Allowed keys: language, wake_name, wake_enabled, strict_wake, speech_rate, theme.
     """
-    allowed = {"language", "wake_enabled", "strict_wake", "speech_rate", "theme"}
+    allowed = {"language", "wake_name", "wake_enabled", "strict_wake", "speech_rate", "theme"}
     updates = {k: v for k, v in fields.items() if k in allowed}
     if not updates:
         return get_settings(user_id) or {}

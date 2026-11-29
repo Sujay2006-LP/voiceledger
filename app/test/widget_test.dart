@@ -1,30 +1,28 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
+// app/test/widget_test.dart — Wake word & widget smoke tests
+// ============================================================
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
-
-import 'package:voiceledger/main.dart';
+import 'package:voiceledger/services/wake_word.dart';
 
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
+  group('stripWake Dora tests', () {
+    test('strict mode requires filler + dora', () {
+      expect(stripWake('Hey Dora, Ramesh ka kitna baaki hai'),
+          'ramesh ka kitna baaki hai');
+      expect(stripWake('hii doora'), '');
+      expect(stripWake('Dora Ramesh ko rice diya'), isNull);
+    });
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
+    test('non-strict mode allows dora alone at start', () {
+      expect(stripWake('Dora Ramesh ko rice diya', strictMode: false),
+          'ramesh ko rice diya');
+    });
 
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
-    await tester.pump();
-
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+    test('extra aliases from Voice Match work', () {
+      expect(
+        stripWake('hey doraa check stock', extraAliases: ['doraa']),
+        'check stock',
+      );
+    });
   });
 }

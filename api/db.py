@@ -1,37 +1,23 @@
 """
-db.py — Database layer for VoiceLedger
-=======================================
-Responsibilities
-----------------
-1. Open (and create) the SQLite database at a path set by the DB_PATH env var.
-2. Create the four tables if they don't exist yet.
-3. Seed the database with demo customers and products (only when empty).
-4. Expose small helper functions used by main.py for all CRUD operations.
-
-We use Python's built-in `sqlite3` module so there are no extra ORM deps.
-Row dicts are returned as plain Python dicts so callers don't need to know
-about sqlite3.Row objects.
+db.py — Database layer for VoiceLedger (per-user isolated shop data)
+=====================================================================
+Responsibilities:
+  1. Open (and create) the SQLite database at a path set by the DB_PATH env var.
+  2. Create tables with IF NOT EXISTS + safe ALTER TABLE migrations so existing
+     Docker volumes keep working without data loss.
+  3. Scope all customers, products, transactions, and voice_logs by `user_id`
+     so each user has their own isolated shop data.
+  4. Seed demo data for the demo owner (user_id=1) when empty.
 """
 
 import os
 import sqlite3
 from contextlib import contextmanager
-from datetime import date, datetime
+from datetime import date
 
-# ---------------------------------------------------------------------------
-# Configuration
-# ---------------------------------------------------------------------------
-
-# DB_PATH can be overridden via an environment variable (handy for Docker).
-# Default keeps the file next to the api/ folder during local development.
-DB_PATH: str = os.getenv("DB_PATH", "/data/voiceledger.db")
-
-# ---------------------------------------------------------------------------
-# Seed data — only inserted when the table is empty
-# ---------------------------------------------------------------------------
+DB_PATH: str = os.getenv("DB_PATH", "./voiceledger.db")
 
 SEED_CUSTOMERS = [
-    # (name, opening_balance)
     ("Ramesh", 400.0),
     ("Suresh", 0.0),
     ("Lakshmi", 0.0),
@@ -39,40 +25,24 @@ SEED_CUSTOMERS = [
 ]
 
 SEED_PRODUCTS = [
-    # (name, unit, price_per_unit, opening_stock)
     ("rice",     "kg",  80.0, 40.0),
     ("sugar",    "kg",  45.0, 20.0),
     ("atta",     "kg",  40.0, 25.0),
-    ("tea",      "kg", 300.0,  8.0),   # stock < 10 → will appear in low-stock
-    ("biscuits", "pkt",  10.0, 15.0),
+    ("tea",      "kg", 300.0,  8.0),
+    ("biscuits", "pkt", 10.0, 15.0),
 ]
 
-# ---------------------------------------------------------------------------
-# Connection helper
-# ---------------------------------------------------------------------------
 
 def _connect() -> sqlite3.Connection:
-    """Open a connection to the SQLite file and configure it for dict rows."""
     conn = sqlite3.connect(DB_PATH)
-    # row_factory lets us use column names instead of positional indices.
     conn.row_factory = sqlite3.Row
-    # Enable WAL mode for slightly better concurrent reads.
     conn.execute("PRAGMA journal_mode=WAL")
-    # Enforce foreign-key constraints at the SQLite level.
     conn.execute("PRAGMA foreign_keys=ON")
     return conn
 
 
 @contextmanager
 def get_conn():
-    """
-    Context manager that yields an open connection and commits on success
-    or rolls back on any exception.
-
-    Usage:
-        with get_conn() as conn:
-            conn.execute(...)
-    """
     conn = _connect()
     try:
         yield conn
@@ -83,37 +53,39 @@ def get_conn():
     finally:
         conn.close()
 
-# ---------------------------------------------------------------------------
-# Schema creation
-# ---------------------------------------------------------------------------
 
 _CREATE_CUSTOMERS = """
 CREATE TABLE IF NOT EXISTS customers (
     id      INTEGER PRIMARY KEY AUTOINCREMENT,
-    name    TEXT    UNIQUE NOT NULL,
-    balance REAL    NOT NULL DEFAULT 0
+    user_id INTEGER NOT NULL DEFAULT 1,
+    name    TEXT    NOT NULL,
+    balance REAL    NOT NULL DEFAULT 0,
+    UNIQUE(user_id, name)
 );
 """
 
 _CREATE_PRODUCTS = """
 CREATE TABLE IF NOT EXISTS products (
-    id    INTEGER PRIMARY KEY AUTOINCREMENT,
-    name  TEXT    UNIQUE NOT NULL,
-    unit  TEXT    NOT NULL,
-    price REAL    NOT NULL DEFAULT 0,
-    stock REAL    NOT NULL DEFAULT 0
+    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL DEFAULT 1,
+    name    TEXT    NOT NULL,
+    unit    TEXT    NOT NULL,
+    price   REAL    NOT NULL DEFAULT 0,
+    stock   REAL    NOT NULL DEFAULT 0,
+    UNIQUE(user_id, name)
 );
 """
 
 _CREATE_TRANSACTIONS = """
 CREATE TABLE IF NOT EXISTS transactions (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    kind        TEXT    NOT NULL,          -- 'sale' or 'payment'
+    user_id     INTEGER NOT NULL DEFAULT 1,
+    kind        TEXT    NOT NULL,
     customer_id INTEGER REFERENCES customers(id),
     product_id  INTEGER REFERENCES products(id),
     qty         REAL,
     amount      REAL,
-    status      TEXT,                      -- 'paid' or 'baaki'
+    status      TEXT,
     created_at  TEXT    NOT NULL DEFAULT (datetime('now'))
 );
 """
@@ -121,6 +93,7 @@ CREATE TABLE IF NOT EXISTS transactions (
 _CREATE_VOICE_LOGS = """
 CREATE TABLE IF NOT EXISTS voice_logs (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id     INTEGER NOT NULL DEFAULT 1,
     transcript  TEXT    NOT NULL,
     intent      TEXT,
     confidence  REAL,
@@ -129,122 +102,131 @@ CREATE TABLE IF NOT EXISTS voice_logs (
 """
 
 
+def _ensure_column(conn: sqlite3.Connection, table: str, col: str, ddl: str) -> None:
+    """Safely add a column to an existing table if it does not exist yet."""
+    cols = [r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()]
+    if col not in cols:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
+
+
 def init_db() -> None:
-    """
-    Create all tables and insert seed rows.
-    Safe to call every time the app starts (IF NOT EXISTS guards DDL,
-    and we check rowcount before seeding).
-    """
+    """Create tables, migrate existing columns if needed, and seed demo data."""
     with get_conn() as conn:
         conn.execute(_CREATE_CUSTOMERS)
         conn.execute(_CREATE_PRODUCTS)
         conn.execute(_CREATE_TRANSACTIONS)
         conn.execute(_CREATE_VOICE_LOGS)
 
-        # Only seed if the tables are empty.
+        # Safe migrations for pre-existing volumes
+        for tbl in ("customers", "products", "transactions", "voice_logs"):
+            _ensure_column(conn, tbl, "user_id", "INTEGER NOT NULL DEFAULT 1")
+
         if conn.execute("SELECT COUNT(*) FROM customers").fetchone()[0] == 0:
             conn.executemany(
-                "INSERT INTO customers (name, balance) VALUES (?, ?)",
+                "INSERT INTO customers (user_id, name, balance) VALUES (1, ?, ?)",
                 SEED_CUSTOMERS,
             )
 
         if conn.execute("SELECT COUNT(*) FROM products").fetchone()[0] == 0:
             conn.executemany(
-                "INSERT INTO products (name, unit, price, stock) VALUES (?, ?, ?, ?)",
+                "INSERT INTO products (user_id, name, unit, price, stock) VALUES (1, ?, ?, ?, ?)",
                 SEED_PRODUCTS,
             )
 
 
 # ---------------------------------------------------------------------------
-# Customer helpers
+# Customer helpers (scoped by user_id)
 # ---------------------------------------------------------------------------
 
-def get_all_customers() -> list[dict]:
-    """Return every customer row as a list of dicts."""
-    with get_conn() as conn:
-        rows = conn.execute("SELECT * FROM customers ORDER BY name").fetchall()
-    return [dict(r) for r in rows]
-
-
-def get_customer_by_name(name: str) -> dict | None:
-    """
-    Case-insensitive exact lookup by name.
-    Returns None when no match is found.
-    """
-    with get_conn() as conn:
-        row = conn.execute(
-            "SELECT * FROM customers WHERE LOWER(name) = LOWER(?)", (name,)
-        ).fetchone()
-    return dict(row) if row else None
-
-
-def get_customer_by_id(cid: int) -> dict | None:
-    with get_conn() as conn:
-        row = conn.execute("SELECT * FROM customers WHERE id = ?", (cid,)).fetchone()
-    return dict(row) if row else None
-
-
-# ---------------------------------------------------------------------------
-# Product helpers
-# ---------------------------------------------------------------------------
-
-def get_all_products() -> list[dict]:
-    """Return every product row."""
-    with get_conn() as conn:
-        rows = conn.execute("SELECT * FROM products ORDER BY name").fetchall()
-    return [dict(r) for r in rows]
-
-
-def get_product_by_name(name: str) -> dict | None:
-    """Case-insensitive exact lookup by product name."""
-    with get_conn() as conn:
-        row = conn.execute(
-            "SELECT * FROM products WHERE LOWER(name) = LOWER(?)", (name,)
-        ).fetchone()
-    return dict(row) if row else None
-
-
-def get_product_by_id(pid: int) -> dict | None:
-    with get_conn() as conn:
-        row = conn.execute("SELECT * FROM products WHERE id = ?", (pid,)).fetchone()
-    return dict(row) if row else None
-
-
-def get_low_stock_products(threshold: float = 10.0) -> list[dict]:
-    """Products whose current stock is below `threshold`."""
+def get_all_customers(user_id: int = 1) -> list[dict]:
     with get_conn() as conn:
         rows = conn.execute(
-            "SELECT * FROM products WHERE stock < ? ORDER BY stock", (threshold,)
+            "SELECT * FROM customers WHERE user_id = ? ORDER BY name", (user_id,)
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def get_customer_by_name(name: str, user_id: int = 1) -> dict | None:
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM customers WHERE user_id = ? AND LOWER(name) = LOWER(?)",
+            (user_id, name),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def get_customer_by_id(cid: int, user_id: int = 1) -> dict | None:
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM customers WHERE id = ? AND user_id = ?", (cid, user_id)
+        ).fetchone()
+    return dict(row) if row else None
+
+
+# ---------------------------------------------------------------------------
+# Product helpers (scoped by user_id)
+# ---------------------------------------------------------------------------
+
+def get_all_products(user_id: int = 1) -> list[dict]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM products WHERE user_id = ? ORDER BY name", (user_id,)
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def get_product_by_name(name: str, user_id: int = 1) -> dict | None:
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM products WHERE user_id = ? AND LOWER(name) = LOWER(?)",
+            (user_id, name),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def get_product_by_id(pid: int, user_id: int = 1) -> dict | None:
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM products WHERE id = ? AND user_id = ?", (pid, user_id)
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def get_low_stock_products(threshold: float = 10.0, user_id: int = 1) -> list[dict]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM products WHERE user_id = ? AND stock < ? ORDER BY stock",
+            (user_id, threshold),
         ).fetchall()
     return [dict(r) for r in rows]
 
 
 # ---------------------------------------------------------------------------
-# Transaction helpers
+# Transaction helpers (scoped by user_id)
 # ---------------------------------------------------------------------------
 
-def get_todays_transactions() -> list[dict]:
-    """All transactions created today (in UTC — SQLite datetime('now') is UTC)."""
-    today = date.today().isoformat()          # e.g. '2026-11-29'
+def get_todays_transactions(user_id: int = 1) -> list[dict]:
+    today = date.today().isoformat()
     with get_conn() as conn:
         rows = conn.execute(
-            "SELECT * FROM transactions WHERE DATE(created_at) = ? ORDER BY id DESC",
-            (today,),
+            "SELECT * FROM transactions WHERE user_id = ? AND DATE(created_at) = ? ORDER BY id DESC",
+            (user_id, today),
         ).fetchall()
     return [dict(r) for r in rows]
 
 
-def get_recent_transactions(n: int = 10) -> list[dict]:
-    """The most recent `n` transactions across all time."""
+def get_recent_transactions(n: int = 10, user_id: int = 1) -> list[dict]:
     with get_conn() as conn:
         rows = conn.execute(
-            "SELECT * FROM transactions ORDER BY id DESC LIMIT ?", (n,)
+            "SELECT * FROM transactions WHERE user_id = ? ORDER BY id DESC LIMIT ?",
+            (user_id, n),
         ).fetchall()
     return [dict(r) for r in rows]
 
 
 def save_transaction_atomic(
     *,
+    user_id: int = 1,
     kind: str,
     customer_id: int,
     product_id: int | None,
@@ -252,55 +234,40 @@ def save_transaction_atomic(
     amount: float,
     status: str,
 ) -> dict:
-    """
-    Insert a transaction row, adjust stock and customer balance — all inside
-    ONE database transaction so a failure in any step leaves the DB unchanged.
-
-    Rules:
-    • Sale + baaki  → stock ↓ by qty, customer balance ↑ by amount
-    • Sale + paid   → stock ↓ by qty, balance unchanged
-    • Payment       → customer balance ↓ by amount
-    """
+    """Insert transaction, adjust stock and customer balance in one atomic DB transaction."""
     conn = _connect()
     try:
-        # 1. Insert transaction row.
         cur = conn.execute(
             """INSERT INTO transactions
-               (kind, customer_id, product_id, qty, amount, status)
-               VALUES (?, ?, ?, ?, ?, ?)""",
-            (kind, customer_id, product_id, qty, amount, status),
+               (user_id, kind, customer_id, product_id, qty, amount, status)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (user_id, kind, customer_id, product_id, qty, amount, status),
         )
         txn_id = cur.lastrowid
 
         if kind == "sale":
-            # 2a. Deduct stock.
             if product_id is not None and qty is not None:
                 conn.execute(
-                    "UPDATE products SET stock = stock - ? WHERE id = ?",
-                    (qty, product_id),
+                    "UPDATE products SET stock = stock - ? WHERE id = ? AND user_id = ?",
+                    (qty, product_id, user_id),
                 )
-            # 2b. Add to balance only if the customer hasn't paid yet.
             if status == "baaki":
                 conn.execute(
-                    "UPDATE customers SET balance = balance + ? WHERE id = ?",
-                    (amount, customer_id),
+                    "UPDATE customers SET balance = balance + ? WHERE id = ? AND user_id = ?",
+                    (amount, customer_id, user_id),
                 )
 
         elif kind == "payment":
-            # 3. Reduce balance — payment clears debt.
             conn.execute(
-                "UPDATE customers SET balance = balance - ? WHERE id = ?",
-                (amount, customer_id),
+                "UPDATE customers SET balance = balance - ? WHERE id = ? AND user_id = ?",
+                (amount, customer_id, user_id),
             )
 
         conn.commit()
-
-        # Fetch and return the freshly inserted row.
         row = conn.execute(
             "SELECT * FROM transactions WHERE id = ?", (txn_id,)
         ).fetchone()
         return dict(row)
-
     except Exception:
         conn.rollback()
         raise
@@ -308,37 +275,34 @@ def save_transaction_atomic(
         conn.close()
 
 
-# ---------------------------------------------------------------------------
-# Voice log helper
-# ---------------------------------------------------------------------------
-
-def log_voice(transcript: str, intent: str | None, confidence: float | None) -> None:
-    """Persist an NLU result so the shop owner can review past voice commands."""
+def log_voice(
+    transcript: str,
+    intent: str | None,
+    confidence: float | None,
+    user_id: int = 1,
+) -> None:
     with get_conn() as conn:
         conn.execute(
-            "INSERT INTO voice_logs (transcript, intent, confidence) VALUES (?, ?, ?)",
-            (transcript, intent, confidence),
+            "INSERT INTO voice_logs (user_id, transcript, intent, confidence) VALUES (?, ?, ?, ?)",
+            (user_id, transcript, intent, confidence),
         )
 
 
-# ---------------------------------------------------------------------------
-# Reset helper
-# ---------------------------------------------------------------------------
-
-def reset_db() -> None:
+def reset_db(user_id: int = 1) -> None:
     """
-    Wipe all rows from every table and re-seed with the original demo data.
-    Useful for hackathon demos and test isolation.
+    Reset shop data for `user_id` and restore the original demo seed data.
+    Users, sessions, and settings tables are NEVER deleted.
     """
     with get_conn() as conn:
-        conn.execute("DELETE FROM voice_logs")
-        conn.execute("DELETE FROM transactions")
-        conn.execute("DELETE FROM products")
-        conn.execute("DELETE FROM customers")
+        conn.execute("DELETE FROM voice_logs WHERE user_id = ?", (user_id,))
+        conn.execute("DELETE FROM transactions WHERE user_id = ?", (user_id,))
+        conn.execute("DELETE FROM products WHERE user_id = ?", (user_id,))
+        conn.execute("DELETE FROM customers WHERE user_id = ?", (user_id,))
         conn.executemany(
-            "INSERT INTO customers (name, balance) VALUES (?, ?)", SEED_CUSTOMERS
+            "INSERT INTO customers (user_id, name, balance) VALUES (?, ?, ?)",
+            [(user_id, n, b) for n, b in SEED_CUSTOMERS],
         )
         conn.executemany(
-            "INSERT INTO products (name, unit, price, stock) VALUES (?, ?, ?, ?)",
-            SEED_PRODUCTS,
+            "INSERT INTO products (user_id, name, unit, price, stock) VALUES (?, ?, ?, ?, ?)",
+            [(user_id, n, u, p, s) for n, u, p, s in SEED_PRODUCTS],
         )

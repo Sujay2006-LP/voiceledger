@@ -1,27 +1,33 @@
-// lib/services/wake_word.dart — Hands-free wake-word parser ("Munimji")
-// =======================================================================
-// Checks if the heard phrase starts with an optional filler ("hey", "ok",
-// "arre") followed by Munimji (or one of its spelling/pronunciation aliases).
+// lib/services/wake_word.dart — Wake-word parser for "Hey Dora"
+// ==============================================================
+// Aliases: dora, doora, dohra, dhora, dorra (+ optional enrolled variants)
+// Fillers (required in strict mode): hey, hi, hii, ok, okay, arre
+//
+// stripWake() returns:
+//   - the command after the name (trimmed)
+//   - '' (empty string) if only the wake phrase was said
+//   - null if no wake word was found
 
-const List<String> _wakeAliases = [
-  'munim ji',
-  'muneem ji',
-  'munimji',
-  'muneem',
-  'monimji',
-  'munim',
+const List<String> _doraAliases = [
+  'dora',
+  'doora',
+  'dohra',
+  'dhora',
+  'dorra',
 ];
 
-const Set<String> _fillers = {'hey', 'ok', 'okay', 'arre', 'are'};
+const Set<String> _fillers = {'hey', 'hi', 'hii', 'ok', 'okay', 'arre'};
 
 /// Strips the wake word from [heard].
 ///
-/// Returns:
-///   - the remaining command after the wake word (trimmed),
-///   - `''` (empty string) if only the wake word (plus optional fillers) was said,
-///   - `null` if no wake word was found near the start.
-String? stripWake(String heard) {
-  // Normalize whitespace and strip punctuation around words.
+/// [strictMode] — when true (default), requires a filler + name.
+/// When false, the name alone at the very start also works.
+/// [extraAliases] — optional user-enrolled text variants from Voice Match (beta).
+String? stripWake(
+  String heard, {
+  bool strictMode = true,
+  List<String> extraAliases = const [],
+}) {
   final cleaned = heard
       .toLowerCase()
       .replaceAll(RegExp(r'[^\w\s]'), ' ')
@@ -33,21 +39,32 @@ String? stripWake(String heard) {
   final words = cleaned.split(' ');
   int idx = 0;
 
-  // Allow up to 2 leading filler words ("hey", "ok", "arre").
   while (idx < words.length && idx < 2 && _fillers.contains(words[idx])) {
     idx++;
   }
 
+  final hadFiller = idx > 0;
+  if (strictMode && !hadFiller) return null;
   if (idx >= words.length) return null;
 
-  final remainingText = words.sublist(idx).join(' ');
+  final remaining = words.sublist(idx).join(' ');
 
-  for (final alias in _wakeAliases) {
-    if (remainingText == alias) {
+  // Combine built-in aliases with enrolled variants, longest first.
+  final aliases = <String>[..._doraAliases];
+  for (final a in extraAliases) {
+    final norm = a.toLowerCase().replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (norm.isNotEmpty && !aliases.contains(norm)) {
+      aliases.add(norm);
+    }
+  }
+  aliases.sort((a, b) => b.length.compareTo(a.length));
+
+  for (final alias in aliases) {
+    if (remaining == alias) {
       return '';
     }
-    if (remainingText.startsWith('$alias ')) {
-      return remainingText.substring(alias.length).trim();
+    if (remaining.startsWith('$alias ')) {
+      return remaining.substring(alias.length).trim();
     }
   }
 

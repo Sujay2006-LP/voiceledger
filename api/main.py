@@ -19,13 +19,17 @@ Design notes
 
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Depends
 from pydantic import BaseModel, Field
 from typing import Optional
 
-import db
-import nlu
-import rules
+import sys, os
+sys.path.append(os.path.dirname(__file__))
+import db, nlu, rules
+import db_auth
+import auth
+from router_auth import router as auth_router
+from router_crud import router as crud_router
 
 # ---------------------------------------------------------------------------
 # Lifespan — runs startup / shutdown logic
@@ -35,6 +39,7 @@ import rules
 async def lifespan(app: FastAPI):
     """Initialise the database (create tables + seed) when the server starts."""
     db.init_db()
+    db_auth.init_auth_tables()   # create users/sessions/settings tables + demo seed
     yield
     # Nothing special to clean up on shutdown.
 
@@ -42,9 +47,13 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="VoiceLedger API",
     description="Voice-first ledger backend for a kirana shop.",
-    version="1.0.0",
+    version="2.0.0",
     lifespan=lifespan,
 )
+
+# Register the auth and CRUD routers.
+app.include_router(auth_router)
+app.include_router(crud_router)
 
 # ---------------------------------------------------------------------------
 # Request / Response models (Pydantic validates incoming JSON automatically)
@@ -77,7 +86,7 @@ def health():
 # ---------------------------------------------------------------------------
 
 @app.post("/api/interpret")
-def interpret(req: InterpretRequest):
+def interpret(req: InterpretRequest, user: dict = Depends(auth.get_current_user)):
     """
     Process a voice transcript and return either:
       • {kind:'error', code:'nospeech'}  — empty transcript
@@ -228,7 +237,7 @@ def _handle_today_sales() -> dict:
 # ---------------------------------------------------------------------------
 
 @app.post("/api/confirm")
-def confirm(req: ConfirmRequest):
+def confirm(req: ConfirmRequest, user: dict = Depends(auth.get_current_user)):
     """
     Re-validate the draft server-side, then persist it atomically.
 
@@ -298,7 +307,7 @@ def confirm(req: ConfirmRequest):
 # ---------------------------------------------------------------------------
 
 @app.get("/api/state")
-def state():
+def state(user: dict = Depends(auth.get_current_user)):
     """
     Return a comprehensive snapshot for the shop dashboard:
       • customers       — all customers with their current balances
@@ -337,9 +346,10 @@ def _build_state() -> dict:
 # ---------------------------------------------------------------------------
 
 @app.post("/api/reset")
-def reset():
+def reset(user: dict = Depends(auth.require_owner)):
     """
     Wipe all transactions / voice_logs and restore the original seed data.
+    Requires owner role. Users table is intentionally preserved.
     Useful for hackathon demos and integration tests.
     """
     db.reset_db()

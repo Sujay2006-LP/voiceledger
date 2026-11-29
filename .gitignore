@@ -75,3 +75,13 @@ __pycache__/
 app/build/
 app/.dart_tool/
 .idea/
+
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.env
+*.db
+app/build/
+app/.dart_tool/
+.idea/

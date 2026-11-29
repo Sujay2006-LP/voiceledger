@@ -1,6 +1,6 @@
 name: voiceledger
 description: Voice-first ledger app for kirana shop owners.
-version: 1.0.0+1
+version: 2.0.0+2
 
 environment:
   sdk: ">=3.0.0 <4.0.0"
@@ -12,6 +12,9 @@ dependencies:
   speech_to_text: ^7.0.0
   flutter_tts: ^4.0.2
   cupertino_icons: ^1.0.6
+  # Approved packages for auth (Phase 1):
+  flutter_secure_storage: ^9.2.2   # Encrypted token storage (Keystore/Keychain)
+  shared_preferences: ^2.3.2       # Remember-me flag and UI settings
 
 dev_dependencies:
   flutter_test:

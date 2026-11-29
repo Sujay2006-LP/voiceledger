@@ -9,11 +9,15 @@ import '../services/speech_service.dart';
 class ListeningScreen extends StatefulWidget {
   final SpeechService speech;
   final String prompt;
+  final Duration listenFor;
+  final Duration pauseFor;
 
   const ListeningScreen({
     super.key,
     required this.speech,
     this.prompt = "I'm listening...",
+    this.listenFor = const Duration(seconds: 8),
+    this.pauseFor = const Duration(milliseconds: 1800),
   });
 
   @override
@@ -33,6 +37,8 @@ class _ListeningScreenState extends State<ListeningScreen> {
 
   Future<void> _start() async {
     final started = await widget.speech.startListening(
+      listenFor: widget.listenFor,
+      pauseFor: widget.pauseFor,
       onResult: (text, isFinal) {
         if (!mounted || _finished) return;
         setState(() {

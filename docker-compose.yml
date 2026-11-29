@@ -13,6 +13,8 @@ services:
       DB_PATH: /data/voiceledger.db
     volumes:
       - vl-data:/data
+    ports:
+      - "8000:8000"
 
   web:
     build: ./deploy/web

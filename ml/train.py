@@ -118,7 +118,6 @@ def train_intent(train: list[dict], test: list[dict]) -> Pipeline:
         ("clf", LogisticRegression(
             max_iter=1000,
             C=1.0,
-            multi_class="auto",
         )),
     ])
 

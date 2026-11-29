@@ -1,397 +1,299 @@
-// lib/screens/home_screen.dart — Main VoiceLedger Home Screen
-// ==============================================================
-// Contains:
-//   • Large "Tap and speak" mic button (>= 56 px)
-//   • Type-instead text box + Send button
-//   • Hands-free "Munimji" wake-word switch (off by default) with
-//     "Listening for Munimji" indicator and one-tap off switch
-//   • Three summary cards: Today's sales, Pending payments, Low stock
-//   • Navigation buttons to Ledger and Test Speech screens
+// lib/screens/home_screen.dart — Home tab dashboard
+// ====================================================
+// Shows:
+//   • Greeting with the user's name
+//   • Cards for Today's sales, Pending payments, Low stock (with warning icon)
+//   • Quick buttons: New sale, Take payment, Check balance, Check stock
+//   • Recent entries list (loading, empty, and error states)
 
-import 'dart:async';
 import 'package:flutter/material.dart';
-import '../services/api_service.dart';
-import '../services/speech_service.dart';
-import '../services/tts_service.dart';
-import '../services/wake_word.dart';
-import 'ledger_screen.dart';
-import 'listening_screen.dart';
-import 'question_screen.dart';
-import 'review_screen.dart';
-import 'test_speech_screen.dart';
+import '../l10n/strings.dart';
+import '../main.dart';
 
-class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key});
+class HomeScreen extends StatelessWidget {
+  final Map<String, dynamic>? user;
+  final Map<String, dynamic>? shopState;
+  final bool loading;
+  final String? error;
+  final bool handsFree;
+  final String? voiceBannerMessage;
+  final Future<void> Function() onRefresh;
+  final Future<void> Function(bool) onToggleHandsFree;
+  final void Function(String prompt) onQuickCommand;
+  final Future<void> Function(String text) onTrySample;
+  final void Function(int tabIndex) onGoToTab;
+
+  const HomeScreen({
+    super.key,
+    required this.user,
+    required this.shopState,
+    required this.loading,
+    required this.error,
+    required this.handsFree,
+    required this.voiceBannerMessage,
+    required this.onRefresh,
+    required this.onToggleHandsFree,
+    required this.onQuickCommand,
+    required this.onTrySample,
+    required this.onGoToTab,
+  });
 
   @override
-  State<HomeScreen> createState() => _HomeScreenState();
-}
+  Widget build(BuildContext context) {
+    final lang = VoiceLedgerApp.of(context)?.language ?? 'en';
+    final s = appStrings(lang);
+    final theme = Theme.of(context);
+    final userName = user?['name']?.toString() ?? 'Shopkeeper';
+    final greeting = (s['home_greeting'] ?? 'Good day, {name}!')
+        .replaceAll('{name}', userName);
 
-class _HomeScreenState extends State<HomeScreen> {
-  final SpeechService _speech = SpeechService();
-  final TtsService _tts = TtsService();
-  final TextEditingController _textCtrl = TextEditingController();
+    final todayTotal =
+        (shopState?['today_total'] as num?)?.toStringAsFixed(0) ?? '0';
+    final pendingTotal =
+        (shopState?['pending_total'] as num?)?.toStringAsFixed(0) ?? '0';
+    final lowStock = (shopState?['low_stock'] as List?) ?? [];
+    final recentTxns = (shopState?['recent_txns'] as List?) ?? [];
 
-  Map<String, dynamic>? _state;
-  bool _loadingState = true;
-  bool _busy = false;
-  bool _speechAvailable = true;
-  bool _handsFree = false;
-  bool _wakeLoopActive = false;
-
-  String? _statusMessage;
-  Map<String, dynamic>? _offlinePreview;
-
-  @override
-  void initState() {
-    super.initState();
-    _initAll();
-  }
-
-  Future<void> _initAll() async {
-    final avail = await _speech.initialize();
-    if (mounted) {
-      setState(() => _speechAvailable = avail);
-    }
-    await _loadState();
-  }
-
-  Future<void> _loadState() async {
-    setState(() => _loadingState = true);
-    try {
-      final data = await ApiService.getState();
-      if (mounted) {
-        setState(() {
-          _state = data;
-          _loadingState = false;
-        });
-      }
-    } catch (_) {
-      if (mounted) {
-        setState(() {
-          _loadingState = false;
-          _statusMessage ??= 'Cannot reach server. Offline mode active.';
-        });
-      }
-    }
-  }
-
-  // ---------------------------------------------------------------------------
-  // Hands-free wake-word loop ("Munimji")
-  // ---------------------------------------------------------------------------
-
-  Future<void> _toggleHandsFree(bool enabled) async {
-    if (enabled && !_speechAvailable) {
-      setState(() {
-        _handsFree = false;
-        _statusMessage = 'Voice is not available here, type instead';
-      });
-      return;
-    }
-
-    setState(() {
-      _handsFree = enabled;
-      _wakeLoopActive = enabled;
-    });
-
-    if (!enabled) {
-      await _speech.stopListening();
-      return;
-    }
-
-    _runWakeLoop();
-  }
-
-  Future<void> _runWakeLoop() async {
-    while (mounted && _handsFree && _wakeLoopActive) {
-      if (_tts.isSpeaking || _busy) {
-        await Future.delayed(const Duration(milliseconds: 200));
-        continue;
-      }
-
-      final heard = await _listenOnce(listenFor: const Duration(seconds: 6));
-      if (!mounted || !_handsFree) break;
-
-      if (heard != null && heard.trim().isNotEmpty) {
-        final command = stripWake(heard);
-        if (command != null) {
-          await _handleWakeCommand(command);
-        }
-      }
-
-      // Listen again ~300 ms after each session.
-      await Future.delayed(const Duration(milliseconds: 300));
-    }
-  }
-
-  Future<String?> _listenOnce({
-    Duration listenFor = const Duration(seconds: 8),
-  }) async {
-    final completer = Completer<String?>();
-    String latest = '';
-
-    final ok = await _speech.startListening(
-      listenFor: listenFor,
-      pauseFor: const Duration(seconds: 2),
-      onResult: (text, isFinal) {
-        latest = text;
-        if (isFinal && !completer.isCompleted) {
-          completer.complete(text);
-        }
-      },
-    );
-
-    if (!ok) {
-      if (!completer.isCompleted) completer.complete(null);
-      return null;
-    }
-
-    // Safety timeout in case finalResult does not fire.
-    Future.delayed(listenFor + const Duration(seconds: 1), () {
-      if (!completer.isCompleted) {
-        _speech.stopListening();
-        completer.complete(latest);
-      }
-    });
-
-    return completer.future;
-  }
-
-  Future<void> _handleWakeCommand(String command) async {
-    await _speech.stopListening();
-    if (command.isEmpty) {
-      // Name only -> say "Haan ji?" and capture the next sentence.
-      await _tts.speak('Haan ji?');
-      if (!mounted) return;
-      final nextSentence = await Navigator.push<String?>(
-        context,
-        MaterialPageRoute(
-          builder: (_) => ListeningScreen(
-            speech: _speech,
-            prompt: 'Haan ji? Speak your entry...',
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(s['app_name'] ?? 'VoiceLedger'),
+        actions: [
+          Semantics(
+            button: true,
+            label: 'Refresh dashboard',
+            child: IconButton(
+              icon: const Icon(Icons.refresh),
+              onPressed: onRefresh,
+              tooltip: 'Refresh',
+            ),
           ),
-        ),
-      );
-      if (nextSentence != null && nextSentence.trim().isNotEmpty) {
-        await _processText(nextSentence.trim());
-      }
-    } else {
-      await _processText(command);
-    }
-  }
-
-  // ---------------------------------------------------------------------------
-  // Tap-and-speak + text submission + interpret/question/review flow
-  // ---------------------------------------------------------------------------
-
-  Future<void> _tapAndSpeak() async {
-    final wasHandsFree = _handsFree;
-    if (wasHandsFree) {
-      setState(() => _wakeLoopActive = false);
-      await _speech.stopListening();
-    }
-
-    if (!_speechAvailable) {
-      setState(() {
-        _statusMessage = 'Voice is not available here, type instead';
-      });
-      return;
-    }
-
-    final heard = await Navigator.push<String?>(
-      context,
-      MaterialPageRoute(
-        builder: (_) => ListeningScreen(speech: _speech),
+        ],
       ),
-    );
-
-    if (heard != null && heard.trim().isNotEmpty) {
-      await _processText(heard.trim());
-    }
-
-    if (wasHandsFree && mounted && _handsFree) {
-      setState(() => _wakeLoopActive = true);
-      Future.delayed(const Duration(milliseconds: 300), _runWakeLoop);
-    }
-  }
-
-  Future<void> _submitTyped() async {
-    final text = _textCtrl.text.trim();
-    if (text.isEmpty) return;
-    _textCtrl.clear();
-    await _processText(text);
-  }
-
-  Future<void> _processText(
-    String text, {
-    Map<String, dynamic>? draft,
-    String? field,
-  }) async {
-    setState(() {
-      _busy = true;
-      _offlinePreview = null;
-      _statusMessage = null;
-    });
-
-    try {
-      final res = await ApiService.interpret(text, draft: draft, field: field);
-      if (!mounted) return;
-      setState(() => _busy = false);
-
-      final kind = res['kind'];
-
-      if (kind == 'error') {
-        final code = res['code']?.toString() ?? 'unclear';
-        final msg = _errorText(code);
-        setState(() => _statusMessage = msg);
-        await _tts.speak(msg);
-        return;
-      }
-
-      if (kind == 'query') {
-        final answer = res['answer']?.toString() ?? '';
-        setState(() => _statusMessage = answer);
-        await _tts.speak(answer);
-        return;
-      }
-
-      if (kind == 'draft') {
-        final nextDraft = Map<String, dynamic>.from(res['draft'] as Map);
-        final issue = res['issue'] as Map<String, dynamic>?;
-
-        if (issue != null) {
-          final answer = await Navigator.push<String?>(
-            context,
-            MaterialPageRoute(
-              builder: (_) => QuestionScreen(
-                draft: nextDraft,
-                issue: issue,
-                tts: _tts,
-                speech: _speech,
+      body: RefreshIndicator(
+        onRefresh: onRefresh,
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            Text(greeting, style: theme.textTheme.headlineSmall),
+            const SizedBox(height: 8),
+            Card(
+              child: SwitchListTile(
+                title: Text(
+                  s['wake_listening'] ?? 'Listening for Dora',
+                  style: theme.textTheme.titleMedium,
+                ),
+                subtitle: Text(
+                  handsFree
+                      ? 'Mic active while app is open'
+                      : (s['wake_off'] ?? 'Hands-free off (default)'),
+                ),
+                secondary: Icon(
+                  handsFree ? Icons.hearing : Icons.mic_off,
+                  color: handsFree
+                      ? theme.colorScheme.primary
+                      : theme.colorScheme.onSurfaceVariant,
+                ),
+                value: handsFree,
+                onChanged: onToggleHandsFree,
               ),
             ),
-          );
-          if (answer != null && answer.trim().isNotEmpty && mounted) {
-            await _processText(
-              answer.trim(),
-              draft: nextDraft,
-              field: issue['field']?.toString(),
-            );
-          }
-          return;
-        }
+            if (loading) const LinearProgressIndicator(),
+            if (error != null) ...[
+              const SizedBox(height: 8),
+              Card(
+                color: theme.colorScheme.errorContainer,
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Row(
+                    children: [
+                      Icon(Icons.error_outline, color: theme.colorScheme.error),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Could not load shop data: $error',
+                          style: TextStyle(
+                              color: theme.colorScheme.onErrorContainer),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+            if (voiceBannerMessage != null) ...[
+              const SizedBox(height: 8),
+              Card(
+                color: theme.colorScheme.secondaryContainer,
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Row(
+                    children: [
+                      Icon(Icons.info_outline,
+                          color: theme.colorScheme.onSecondaryContainer),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          voiceBannerMessage!,
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600,
+                            color: theme.colorScheme.onSecondaryContainer,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+            const SizedBox(height: 16),
 
-        // No issue -> show Review screen.
-        final reviewResult = await Navigator.push<Map<String, dynamic>?>(
-          context,
-          MaterialPageRoute(
-            builder: (_) => ReviewScreen(
-              draft: nextDraft,
-              tts: _tts,
-              speech: _speech,
+            // ---- Summary cards ----
+            _SummaryCard(
+              icon: Icons.currency_rupee,
+              title: s['today_sales'] ?? "Today's Sales",
+              value: '₹$todayTotal',
+              color: theme.colorScheme.primary,
             ),
-          ),
-        );
+            _SummaryCard(
+              icon: Icons.account_balance_wallet_outlined,
+              title: s['pending_payments'] ?? 'Pending Payments',
+              value: '₹$pendingTotal',
+              color: theme.colorScheme.error,
+            ),
+            _SummaryCard(
+              icon: lowStock.isEmpty
+                  ? Icons.check_circle_outline
+                  : Icons.warning_amber_rounded,
+              title: s['low_stock'] ?? 'Low Stock',
+              value: lowStock.isEmpty
+                  ? 'All stocked'
+                  : '${lowStock.length} low (${lowStock.map((p) => p['name']).join(', ')})',
+              color: lowStock.isEmpty
+                  ? theme.colorScheme.primary
+                  : theme.colorScheme.tertiary,
+            ),
 
-        if (reviewResult != null &&
-            reviewResult['action'] == 'confirm' &&
-            mounted) {
-          final confirmedDraft =
-              Map<String, dynamic>.from(reviewResult['draft'] as Map);
-          await _confirmDraft(confirmedDraft);
-        } else if (mounted) {
-          setState(() => _statusMessage = 'Cancelled. Nothing was saved.');
-        }
-      }
-    } on ApiException catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _statusMessage = 'Error: ${e.message}';
-      });
-      await _tts.speak('Sorry, there was an error.');
-    } catch (_) {
-      // API unreachable -> friendly message + tiny offline parser (never saves).
-      if (!mounted) return;
-      final preview = ApiService.offlineParse(text);
-      setState(() {
-        _busy = false;
-        _statusMessage =
-            'Server is unreachable right now. Showing offline preview (nothing saved).';
-        _offlinePreview = preview;
-      });
-      await _tts.speak('Cannot reach server. Nothing was saved.');
-    }
-  }
+            const SizedBox(height: 16),
 
-  Future<void> _confirmDraft(Map<String, dynamic> draft) async {
-    setState(() => _busy = true);
-    try {
-      final res = await ApiService.confirm(draft);
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _state = res['state'] as Map<String, dynamic>?;
-        _statusMessage = 'Done! Entry saved.';
-      });
-      await _tts.speak('Done');
-    } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _statusMessage = 'Could not save entry. Server unreachable.';
-      });
-      await _tts.speak('Could not save entry.');
-    }
-  }
+            // ---- Quick action buttons ----
+            Text('Quick Actions', style: theme.textTheme.titleMedium),
+            const SizedBox(height: 8),
+            GridView.count(
+              crossAxisCount: 2,
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              mainAxisSpacing: 8,
+              crossAxisSpacing: 8,
+              childAspectRatio: 2.4,
+              children: [
+                _QuickBtn(
+                  icon: Icons.add_shopping_cart,
+                  label: s['new_sale'] ?? 'New Sale',
+                  onTap: () => onQuickCommand('Speak sale entry (e.g. Ramesh ko 2 kg rice diya)'),
+                ),
+                _QuickBtn(
+                  icon: Icons.payments_outlined,
+                  label: s['take_payment'] ?? 'Take Payment',
+                  onTap: () => onQuickCommand('Speak payment (e.g. Ramesh ne 200 rupaye diye)'),
+                ),
+                _QuickBtn(
+                  icon: Icons.person_search,
+                  label: s['check_balance'] ?? 'Check Balance',
+                  onTap: () => onTrySample('Sabka kitna baaki hai?'),
+                ),
+                _QuickBtn(
+                  icon: Icons.inventory_2_outlined,
+                  label: s['check_stock'] ?? 'Check Stock',
+                  onTap: () => onGoToTab(3),
+                ),
+              ],
+            ),
 
-  String _errorText(String code) {
-    switch (code) {
-      case 'nospeech':
-        return 'I did not hear anything. Please try again.';
-      case 'cancelled':
-        return 'Cancelled.';
-      default:
-        return 'Sorry, I did not understand that. Please try again.';
-    }
+            const SizedBox(height: 24),
+            Text(s['recent_entries'] ?? 'Recent Entries',
+                style: theme.textTheme.titleMedium),
+            const SizedBox(height: 8),
+            if (recentTxns.isEmpty && !loading)
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.receipt_long_outlined),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(s['empty_list'] ?? 'No entries yet.'),
+                      ),
+                    ],
+                  ),
+                ),
+              )
+            else
+              for (final txn in recentTxns)
+                Card(
+                  child: ListTile(
+                    leading: Icon(
+                      txn['kind'] == 'payment'
+                          ? Icons.arrow_downward
+                          : Icons.shopping_bag_outlined,
+                      color: txn['kind'] == 'payment'
+                          ? theme.colorScheme.primary
+                          : theme.colorScheme.tertiary,
+                    ),
+                    title: Text(
+                      '${(txn['kind'] ?? 'sale').toString().toUpperCase()} — ₹${txn['amount'] ?? 0}',
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    subtitle: Text(
+                      'Status: ${txn['status'] ?? 'paid'} • ${txn['created_at'] ?? ''}',
+                    ),
+                  ),
+                ),
+            const SizedBox(height: 80),
+          ],
+        ),
+      ),
+    );
   }
+}
+
+class _SummaryCard extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String value;
+  final Color color;
+
+  const _SummaryCard({
+    required this.icon,
+    required this.title,
+    required this.value,
+    required this.color,
+  });
 
   @override
-  void dispose() {
-    _handsFree = false;
-    _wakeLoopActive = false;
-    _speech.cancel();
-    _tts.stop();
-    _textCtrl.dispose();
-    super.dispose();
-  }
-
-  // ---------------------------------------------------------------------------
-  // UI helpers
-  // ---------------------------------------------------------------------------
-
-  Widget _summaryCard(String title, String value, Color accent) {
+  Widget build(BuildContext context) {
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
+            Icon(icon, size: 28, color: color),
+            const SizedBox(width: 12),
             Expanded(
+              child: Text(title,
+                  style: const TextStyle(
+                      fontSize: 16, fontWeight: FontWeight.w600)),
+            ),
+            Flexible(
               child: Text(
-                title,
-                style: const TextStyle(
+                value,
+                textAlign: TextAlign.end,
+                style: TextStyle(
                   fontSize: 18,
                   fontWeight: FontWeight.bold,
+                  color: color,
                 ),
-              ),
-            ),
-            Text(
-              value,
-              style: TextStyle(
-                fontSize: 22,
-                fontWeight: FontWeight.bold,
-                color: accent,
               ),
             ),
           ],
@@ -399,225 +301,28 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
     );
   }
+}
+
+class _QuickBtn extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  const _QuickBtn({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final todayTotal = (_state?['today_total'] as num?)?.toStringAsFixed(0) ?? '0';
-    final pendingTotal =
-        (_state?['pending_total'] as num?)?.toStringAsFixed(0) ?? '0';
-    final lowStock = (_state?['low_stock'] as List?) ?? [];
-    final lowStockLabel = lowStock.isEmpty
-        ? 'All OK'
-        : lowStock.map((p) => '${p['name']} (${p['stock']})').join(', ');
-
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text(
-          'VoiceLedger',
-          style: TextStyle(fontWeight: FontWeight.bold),
-        ),
-      ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          if (_busy || _loadingState) const LinearProgressIndicator(),
-
-          // Hands-free indicator banner with one-tap off switch
-          if (_handsFree)
-            Container(
-              padding: const EdgeInsets.all(12),
-              margin: const EdgeInsets.only(bottom: 12),
-              decoration: BoxDecoration(
-                color: Colors.green.shade100,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: Colors.green.shade800, width: 2),
-              ),
-              child: Row(
-                children: [
-                  const Icon(Icons.hearing, color: Colors.green, size: 28),
-                  const SizedBox(width: 10),
-                  const Expanded(
-                    child: Text(
-                      'Listening for Munimji',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                  SizedBox(
-                    height: 56,
-                    child: ElevatedButton(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.red.shade700,
-                        foregroundColor: Colors.white,
-                      ),
-                      onPressed: () => _toggleHandsFree(false),
-                      child: const Text('Turn Off', style: TextStyle(fontSize: 16)),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-
-          // Hands-free toggle row
-          Card(
-            child: SwitchListTile(
-              title: const Text(
-                'Hands-free ("Munimji")',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-              ),
-              subtitle: const Text('Off by default'),
-              value: _handsFree,
-              onChanged: _toggleHandsFree,
-            ),
-          ),
-          const SizedBox(height: 12),
-
-          // Large "Tap and speak" mic button (>= 56 px)
-          SizedBox(
-            height: 72,
-            child: ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFFE65100),
-                foregroundColor: Colors.white,
-              ),
-              onPressed: _busy ? null : _tapAndSpeak,
-              icon: const Icon(Icons.mic, size: 32),
-              label: const Text(
-                'Tap and speak',
-                style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
-              ),
-            ),
-          ),
-          if (!_speechAvailable)
-            const Padding(
-              padding: EdgeInsets.only(top: 8),
-              child: Text(
-                'Voice is not available here, type instead',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: Colors.red,
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ),
-
-          const SizedBox(height: 16),
-
-          // Type-instead text box
-          TextField(
-            controller: _textCtrl,
-            style: const TextStyle(fontSize: 18),
-            decoration: const InputDecoration(
-              labelText: 'Type instead (e.g. Ramesh ko 2 kg rice diya baaki)',
-              border: OutlineInputBorder(),
-            ),
-            onSubmitted: (_) => _submitTyped(),
-          ),
-          const SizedBox(height: 10),
-          SizedBox(
-            height: 56,
-            child: ElevatedButton.icon(
-              onPressed: _busy ? null : _submitTyped,
-              icon: const Icon(Icons.send),
-              label: const Text('Send', style: TextStyle(fontSize: 18)),
-            ),
-          ),
-
-          // Status / answer / error display
-          if (_statusMessage != null) ...[
-            const SizedBox(height: 14),
-            Card(
-              color: Colors.amber.shade50,
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Text(
-                  _statusMessage!,
-                  style: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ),
-            ),
-          ],
-
-          // Offline parser preview (only shown if API unreachable)
-          if (_offlinePreview != null) ...[
-            const SizedBox(height: 8),
-            Card(
-              color: Colors.red.shade50,
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Text(
-                  'Offline guess: ${_offlinePreview!['intent_guess']} '
-                  '(number: ${_offlinePreview!['number_found'] ?? '-'}) — '
-                  '${_offlinePreview!['note']}',
-                  style: const TextStyle(fontSize: 16),
-                ),
-              ),
-            ),
-          ],
-
-          const SizedBox(height: 20),
-
-          // Three dashboard cards: today's sales, pending payments, low stock
-          _summaryCard("Today's Sales", '₹$todayTotal', Colors.green.shade800),
-          _summaryCard(
-              'Pending Payments', '₹$pendingTotal', Colors.red.shade800),
-          _summaryCard('Low Stock', lowStockLabel, Colors.orange.shade900),
-
-          const SizedBox(height: 20),
-
-          // Navigation to Ledger and Test Speech
-          SizedBox(
-            height: 56,
-            child: ElevatedButton.icon(
-              onPressed: () async {
-                await Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => LedgerScreen(initialState: _state),
-                  ),
-                );
-                _loadState();
-              },
-              icon: const Icon(Icons.book),
-              label: const Text('Open Ledger', style: TextStyle(fontSize: 18)),
-            ),
-          ),
-          const SizedBox(height: 10),
-          SizedBox(
-            height: 56,
-            child: OutlinedButton.icon(
-              onPressed: () async {
-                final res = await Navigator.push<Map<String, dynamic>?>(
-                  context,
-                  MaterialPageRoute(builder: (_) => const TestSpeechScreen()),
-                );
-                if (res != null && mounted) {
-                  final text = res['text']?.toString() ?? '';
-                  if (res['type'] == 'wake') {
-                    final cmd = stripWake(text);
-                    if (cmd != null) {
-                      await _handleWakeCommand(cmd);
-                    } else {
-                      setState(() {
-                        _statusMessage = 'No wake word found in "$text"';
-                      });
-                    }
-                  } else if (text.isNotEmpty) {
-                    await _processText(text);
-                  }
-                }
-              },
-              icon: const Icon(Icons.science),
-              label: const Text('Test Speech', style: TextStyle(fontSize: 18)),
-            ),
-          ),
-        ],
+    return Semantics(
+      button: true,
+      label: label,
+      child: OutlinedButton.icon(
+        onPressed: onTap,
+        icon: Icon(icon, size: 20),
+        label: Text(label, overflow: TextOverflow.ellipsis),
       ),
     );
   }

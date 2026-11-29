@@ -340,8 +340,13 @@ def client():
     Set up a TestClient against the FastAPI app using a temporary SQLite file.
     The 'module' scope means the DB is shared across all integration tests
     in this class (order matters for the balance / stock mutation tests).
+
+    Auth note: since all endpoints now require a Bearer token, this fixture
+    also creates a demo owner and returns an augmented client helper that
+    automatically injects the token into every request.
     """
     import db as db_module
+    import db_auth as db_auth_module
     from fastapi.testclient import TestClient
     from main import app
 
@@ -351,8 +356,15 @@ def client():
 
     db_module.DB_PATH = tmp_path
     db_module.init_db()
+    db_auth_module.init_auth_tables()   # seeds demo owner
 
     with TestClient(app) as c:
+        # Log in as the demo owner and capture the token.
+        resp  = c.post("/api/auth/login",
+                       json={"username": "demo", "password": "demo1234"})
+        token = resp.json()["token"]
+        # Attach the token to the client via a simple wrapper attribute.
+        c._auth_headers = {"Authorization": f"Bearer {token}"}
         yield c
 
     os.unlink(tmp_path)
@@ -373,8 +385,9 @@ class TestInterpretDoesNotWrite:
 
         before = {c["name"]: c["balance"] for c in db_module.get_all_customers()}
 
-        # Post a realistic sale command.
-        client.post("/api/interpret", json={"text": "Ramesh ko 2 kg rice diya baaki"})
+        # Post a realistic sale command (with auth token).
+        client.post("/api/interpret", json={"text": "Ramesh ko 2 kg rice diya baaki"},
+                    headers=client._auth_headers)
 
         after = {c["name"]: c["balance"] for c in db_module.get_all_customers()}
         assert before == after, (
@@ -387,7 +400,8 @@ class TestInterpretDoesNotWrite:
 
         before = {p["name"]: p["stock"] for p in db_module.get_all_products()}
 
-        client.post("/api/interpret", json={"text": "Suresh ne 5 kg sugar liya paid"})
+        client.post("/api/interpret", json={"text": "Suresh ne 5 kg sugar liya paid"},
+                    headers=client._auth_headers)
 
         after = {p["name"]: p["stock"] for p in db_module.get_all_products()}
         assert before == after, (
@@ -420,7 +434,8 @@ class TestConfirmChangesDB:
             "amount":   160.0,
             "status":   "baaki",
         }
-        resp = client.post("/api/confirm", json={"draft": draft})
+        resp = client.post("/api/confirm", json={"draft": draft},
+                           headers=client._auth_headers)
         assert resp.status_code == 200
         data = resp.json()
         assert data["kind"] == "saved"
@@ -451,7 +466,8 @@ class TestConfirmChangesDB:
             "amount":   100.0,
             "status":   None,
         }
-        resp = client.post("/api/confirm", json={"draft": draft})
+        resp = client.post("/api/confirm", json={"draft": draft},
+                           headers=client._auth_headers)
         assert resp.status_code == 200
 
         after = db_module.get_customer_by_name("Ramesh")
@@ -475,7 +491,8 @@ class TestConfirmChangesDB:
             "amount":   45.0,
             "status":   "paid",
         }
-        resp = client.post("/api/confirm", json={"draft": draft})
+        resp = client.post("/api/confirm", json={"draft": draft},
+                           headers=client._auth_headers)
         assert resp.status_code == 200
 
         after_cust = db_module.get_customer_by_name("Suresh")
@@ -504,7 +521,8 @@ class TestConfirmRejectsIncompleteDraft:
             "amount":   30.0,
             "status":   None,   # ← missing!
         }
-        resp = client.post("/api/confirm", json={"draft": draft})
+        resp = client.post("/api/confirm", json={"draft": draft},
+                           headers=client._auth_headers)
         assert resp.status_code == 422, (
             "/api/confirm must return 422 when status is missing"
         )
@@ -520,7 +538,8 @@ class TestConfirmRejectsIncompleteDraft:
             "amount":   80.0,
             "status":   "paid",
         }
-        resp = client.post("/api/confirm", json={"draft": draft})
+        resp = client.post("/api/confirm", json={"draft": draft},
+                           headers=client._auth_headers)
         assert resp.status_code == 422
 
     def test_reject_draft_missing_amount(self, client):
@@ -534,5 +553,6 @@ class TestConfirmRejectsIncompleteDraft:
             "amount":   None,   # ← missing!
             "status":   None,
         }
-        resp = client.post("/api/confirm", json={"draft": draft})
+        resp = client.post("/api/confirm", json={"draft": draft},
+                           headers=client._auth_headers)
         assert resp.status_code == 422

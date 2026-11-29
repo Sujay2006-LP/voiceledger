@@ -24,7 +24,7 @@ from datetime import date, datetime
 
 # DB_PATH can be overridden via an environment variable (handy for Docker).
 # Default keeps the file next to the api/ folder during local development.
-DB_PATH: str = os.getenv("DB_PATH", "/data/voiceledger.db")
+DB_PATH: str = os.getenv("DB_PATH", "./voiceledger.db")
 
 # ---------------------------------------------------------------------------
 # Seed data — only inserted when the table is empty

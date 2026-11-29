@@ -1,0 +1,346 @@
+"""
+main.py — FastAPI application for VoiceLedger
+===============================================
+Endpoints
+---------
+  GET  /api/health      → {status: 'ok'}
+  POST /api/interpret   → classify voice text, return draft or query answer
+  POST /api/confirm     → commit a validated draft to the database
+  GET  /api/state       → dashboard data (balances, stock, today's sales)
+  POST /api/reset       → restore seed data for demos / tests
+
+Design notes
+------------
+• /api/interpret NEVER writes to the database (read-only + voice_logs only).
+• /api/confirm does all writes in a single atomic DB transaction.
+• All business logic lives in rules.py; all DB access lives in db.py.
+• No API keys; the app is designed for LAN use in a kirana shop.
+"""
+
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel, Field
+from typing import Optional
+
+import db
+import nlu
+import rules
+
+# ---------------------------------------------------------------------------
+# Lifespan — runs startup / shutdown logic
+# ---------------------------------------------------------------------------
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Initialise the database (create tables + seed) when the server starts."""
+    db.init_db()
+    yield
+    # Nothing special to clean up on shutdown.
+
+
+app = FastAPI(
+    title="VoiceLedger API",
+    description="Voice-first ledger backend for a kirana shop.",
+    version="1.0.0",
+    lifespan=lifespan,
+)
+
+# ---------------------------------------------------------------------------
+# Request / Response models (Pydantic validates incoming JSON automatically)
+# ---------------------------------------------------------------------------
+
+class InterpretRequest(BaseModel):
+    text: str = Field(..., description="Raw transcript from the microphone.")
+    # If a draft is already in progress, the client sends it back.
+    draft: Optional[dict] = Field(None, description="Existing draft being refined.")
+    # If the text is the answer to a previous question, say which field.
+    field: Optional[str] = Field(None, description="Field the user is answering.")
+
+
+class ConfirmRequest(BaseModel):
+    draft: dict = Field(..., description="The draft to persist.")
+
+
+# ---------------------------------------------------------------------------
+# 1. Health check
+# ---------------------------------------------------------------------------
+
+@app.get("/api/health")
+def health():
+    """Simple liveness probe — returns 200 OK if the server is running."""
+    return {"status": "ok"}
+
+
+# ---------------------------------------------------------------------------
+# 2. Interpret — the main NLU endpoint
+# ---------------------------------------------------------------------------
+
+@app.post("/api/interpret")
+def interpret(req: InterpretRequest):
+    """
+    Process a voice transcript and return either:
+      • {kind:'error', code:'nospeech'}  — empty transcript
+      • {kind:'error', code:'unclear'}   — low confidence or intent='other'
+      • {kind:'draft', draft:{...}, issue:{...}|null}  — sale or payment
+      • {kind:'query', answer:'...'}  — balance_query, stock_query, today_sales
+
+    If `draft` and `field` are provided in the request, the endpoint treats
+    `text` as the user's answer to the previous clarifying question and
+    applies it to that field before re-running validation.
+
+    THIS ENDPOINT NEVER MODIFIES CUSTOMERS, PRODUCTS OR TRANSACTIONS.
+    It only appends a row to voice_logs.
+    """
+    text = req.text.strip()
+
+    # --- Guard: empty transcript ---
+    if not text:
+        return {"kind": "error", "code": "nospeech"}
+
+    # --- Case A: answering a follow-up question for an existing draft ---
+    if req.draft is not None and req.field is not None:
+        # The user replied to a question about a specific field.
+        draft = dict(req.draft)   # defensive copy
+
+        # Check for cancellation signals in the answer.
+        draft = rules.apply_answer(draft, req.field, text, db.get_all_products())
+        if draft.get("_cancel"):
+            return {"kind": "error", "code": "cancelled"}
+
+        # Re-run validation with updated draft.
+        customers = db.get_all_customers()
+        products  = db.get_all_products()
+        issue = rules.validate_draft(draft, customers, products)
+        return {"kind": "draft", "draft": draft, "issue": issue}
+
+    # --- Case B: brand-new transcript — run full NLU ---
+    nlu_result = nlu.run_nlu(text)
+    intent     = nlu_result["intent"]
+    confidence = nlu_result["confidence"]
+    slots      = nlu_result["slots"]
+
+    # Persist the voice log regardless of confidence.
+    db.log_voice(text, intent, confidence)
+
+    # Guard: low confidence or unknown intent.
+    if confidence is None or confidence < 0.6 or intent == "other":
+        return {"kind": "error", "code": "unclear"}
+
+    # --- Query intents — read-only DB lookups, return plain text answer ---
+
+    if intent == "balance_query":
+        return _handle_balance_query(slots)
+
+    if intent == "stock_query":
+        return _handle_stock_query(slots)
+
+    if intent == "today_sales":
+        return _handle_today_sales()
+
+    # --- Transactional intents (sale / payment) — build draft, validate ---
+
+    if intent in ("sale", "payment"):
+        draft     = rules.build_draft(intent, slots)
+        customers = db.get_all_customers()
+        products  = db.get_all_products()
+        issue     = rules.validate_draft(draft, customers, products)
+        return {"kind": "draft", "draft": draft, "issue": issue}
+
+    # Fallback — shouldn't reach here with a trained model, but be safe.
+    return {"kind": "error", "code": "unclear"}
+
+
+# ---------------------------------------------------------------------------
+# Query helpers (called from interpret; no writes)
+# ---------------------------------------------------------------------------
+
+def _handle_balance_query(slots: dict) -> dict:
+    """
+    Answer 'How much does [customer] owe?'
+    If no customer is in the slots, list all customers with non-zero balances.
+    """
+    if "CUSTOMER" in slots:
+        name = slots["CUSTOMER"].strip()
+        customer = db.get_customer_by_name(name)
+        if customer:
+            bal = customer["balance"]
+            if bal == 0:
+                answer = f"{customer['name']} has no pending balance."
+            else:
+                answer = f"{customer['name']} owes you {bal:.0f} rupees."
+            return {"kind": "query", "answer": answer}
+        # Name not found — list everyone.
+        return {"kind": "query", "answer": _all_balances_text()}
+    return {"kind": "query", "answer": _all_balances_text()}
+
+
+def _all_balances_text() -> str:
+    """Return a readable summary of all non-zero customer balances."""
+    customers = db.get_all_customers()
+    debtors = [c for c in customers if c["balance"] > 0]
+    if not debtors:
+        return "No pending balances."
+    lines = [f"{c['name']}: {c['balance']:.0f} rupees" for c in debtors]
+    return "Pending balances — " + "; ".join(lines) + "."
+
+
+def _handle_stock_query(slots: dict) -> dict:
+    """
+    Answer 'How much [item] is in stock?'
+    If no item is specified, list all items with stock below 10 (low stock alert).
+    """
+    if "ITEM" in slots:
+        raw_item = slots["ITEM"].strip().lower()
+        # Apply alias table before looking up.
+        canonical = rules.ITEM_ALIASES.get(raw_item, raw_item)
+        product = db.get_product_by_name(canonical)
+        if product:
+            answer = (
+                f"{product['name'].title()} stock: "
+                f"{product['stock']} {product['unit']}."
+            )
+            return {"kind": "query", "answer": answer}
+
+    # No specific item — show low-stock alert.
+    low = db.get_low_stock_products(threshold=10)
+    if not low:
+        return {"kind": "query", "answer": "All items are well stocked."}
+    lines = [f"{p['name'].title()} ({p['stock']} {p['unit']})" for p in low]
+    return {"kind": "query", "answer": "Low stock: " + ", ".join(lines) + "."}
+
+
+def _handle_today_sales() -> dict:
+    """Return today's total sales amount and count."""
+    txns  = db.get_todays_transactions()
+    sales = [t for t in txns if t["kind"] == "sale"]
+    total = sum(t["amount"] or 0 for t in sales)
+    if not sales:
+        return {"kind": "query", "answer": "No sales recorded today."}
+    return {
+        "kind": "query",
+        "answer": f"Today's sales: {len(sales)} transactions, total ₹{total:.0f}.",
+    }
+
+
+# ---------------------------------------------------------------------------
+# 3. Confirm — commit a draft to the database
+# ---------------------------------------------------------------------------
+
+@app.post("/api/confirm")
+def confirm(req: ConfirmRequest):
+    """
+    Re-validate the draft server-side, then persist it atomically.
+
+    Steps:
+      1. Re-run validate_draft — reject if anything is still missing.
+      2. Look up customer and product IDs from their names.
+      3. Call db.save_transaction_atomic, which:
+         - Inserts the transaction row.
+         - Deducts stock (if sale).
+         - Updates balance (baaki → add; payment → subtract).
+         All in one SQLite transaction; rolls back on any error.
+      4. Return {kind:'saved', state} with fresh dashboard data.
+    """
+    draft     = dict(req.draft)
+    customers = db.get_all_customers()
+    products  = db.get_all_products()
+
+    # Re-validate on the server so the client can't skip questions.
+    issue = rules.validate_draft(draft, customers, products)
+    if issue:
+        raise HTTPException(
+            status_code=422,
+            detail={"message": "Draft has unresolved issues.", "issue": issue},
+        )
+
+    # Reject incomplete drafts that lack required IDs.
+    if not draft.get("customer"):
+        raise HTTPException(status_code=422, detail="customer is required")
+    if draft["intent"] == "sale" and not draft.get("item"):
+        raise HTTPException(status_code=422, detail="item is required for sales")
+    if draft.get("amount") is None:
+        raise HTTPException(status_code=422, detail="amount is required")
+
+    # Resolve customer name → ID.
+    customer = db.get_customer_by_name(draft["customer"])
+    if not customer:
+        raise HTTPException(status_code=404, detail=f"Customer '{draft['customer']}' not found")
+
+    # Resolve product name → ID (None for payments, which have no item).
+    product    = None
+    product_id = None
+    if draft.get("item"):
+        product = db.get_product_by_name(draft["item"])
+        if not product:
+            raise HTTPException(status_code=404, detail=f"Product '{draft['item']}' not found")
+        product_id = product["id"]
+
+    # Persist atomically.
+    try:
+        db.save_transaction_atomic(
+            kind        = draft["intent"],
+            customer_id = customer["id"],
+            product_id  = product_id,
+            qty         = draft.get("qty"),
+            amount      = float(draft["amount"]),
+            status      = draft.get("status") or "paid",
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Database error: {e}")
+
+    # Return fresh state so the UI can update without a separate /state call.
+    return {"kind": "saved", "state": _build_state()}
+
+
+# ---------------------------------------------------------------------------
+# 4. State — dashboard snapshot
+# ---------------------------------------------------------------------------
+
+@app.get("/api/state")
+def state():
+    """
+    Return a comprehensive snapshot for the shop dashboard:
+      • customers       — all customers with their current balances
+      • products        — all products with current stock and price
+      • today_total     — sum of all sales amounts today
+      • pending_total   — sum of all 'baaki' transaction amounts ever
+      • low_stock       — products with stock < 10
+      • recent_txns     — last 10 transactions (newest first)
+    """
+    return _build_state()
+
+
+def _build_state() -> dict:
+    """Assemble the state dict (shared by /state and /confirm responses)."""
+    customers    = db.get_all_customers()
+    products     = db.get_all_products()
+    todays_txns  = db.get_todays_transactions()
+    recent_txns  = db.get_recent_transactions(10)
+    low_stock    = db.get_low_stock_products(10)
+
+    today_total   = sum(t["amount"] or 0 for t in todays_txns if t["kind"] == "sale")
+    pending_total = sum(c["balance"] for c in customers)
+
+    return {
+        "customers":    customers,
+        "products":     products,
+        "today_total":  today_total,
+        "pending_total": pending_total,
+        "low_stock":    low_stock,
+        "recent_txns":  recent_txns,
+    }
+
+
+# ---------------------------------------------------------------------------
+# 5. Reset — restore seed data
+# ---------------------------------------------------------------------------
+
+@app.post("/api/reset")
+def reset():
+    """
+    Wipe all transactions / voice_logs and restore the original seed data.
+    Useful for hackathon demos and integration tests.
+    """
+    db.reset_db()
+    return {"kind": "reset", "message": "Database restored to seed data."}

@@ -1,0 +1,26 @@
+# docker-compose.yml — VoiceLedger full-stack orchestration
+# ===========================================================
+# Starts everything on http://localhost:3000 with one command:
+#   docker compose up --build
+#
+# No API keys or .env file required.
+
+services:
+  api:
+    build: ./api
+    restart: unless-stopped
+    environment:
+      DB_PATH: /data/voiceledger.db
+    volumes:
+      - vl-data:/data
+
+  web:
+    build: ./deploy/web
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    depends_on:
+      - api
+
+volumes:
+  vl-data:

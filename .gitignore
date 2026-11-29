@@ -1,0 +1,77 @@
+# .gitignore — VoiceLedger
+# =========================
+
+# ---------------------------------------------------------------------------
+# Python / API
+# ---------------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+
+# SQLite databases — never commit live data
+*.db
+*.sqlite3
+
+# Trained ML models are large binary files.
+# Train them locally with ml/train.py or download from your Colab.
+# OPTIONAL: uncomment the next line to also exclude them from git.
+# api/models/*.joblib
+
+# ---------------------------------------------------------------------------
+# Flutter / Dart
+# ---------------------------------------------------------------------------
+app/.dart_tool/
+app/.flutter-plugins
+app/.flutter-plugins-dependencies
+app/build/
+app/.packages
+
+# ---------------------------------------------------------------------------
+# Generated data files (re-run make_data.py to regenerate)
+# ---------------------------------------------------------------------------
+ml/data/
+
+# ---------------------------------------------------------------------------
+# Docker
+# ---------------------------------------------------------------------------
+# Keep deploy/web/site/ tracked so the web container can build out of the box.
+
+# ---------------------------------------------------------------------------
+# Environment files
+# ---------------------------------------------------------------------------
+.env
+# Keep .env.example in git (it has only placeholders, no secrets).
+
+# ---------------------------------------------------------------------------
+# Editor and OS
+# ---------------------------------------------------------------------------
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.env
+*.db
+app/build/
+app/.dart_tool/
+.idea/
+
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.env
+*.db
+app/build/
+app/.dart_tool/
+.idea/

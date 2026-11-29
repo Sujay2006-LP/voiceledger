@@ -29,6 +29,7 @@ import db, nlu, rules
 import db_auth
 import auth
 from router_auth import router as auth_router
+from router_crud import router as crud_router
 
 # ---------------------------------------------------------------------------
 # Lifespan — runs startup / shutdown logic
@@ -50,8 +51,9 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# Register the auth router (all /api/auth/* and /api/users, /api/settings).
+# Register the auth and CRUD routers.
 app.include_router(auth_router)
+app.include_router(crud_router)
 
 # ---------------------------------------------------------------------------
 # Request / Response models (Pydantic validates incoming JSON automatically)

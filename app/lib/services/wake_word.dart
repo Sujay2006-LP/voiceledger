@@ -1,27 +1,43 @@
-// lib/services/wake_word.dart — Hands-free wake-word parser ("Munimji")
-// =======================================================================
-// Checks if the heard phrase starts with an optional filler ("hey", "ok",
-// "arre") followed by Munimji (or one of its spelling/pronunciation aliases).
+// lib/services/wake_word.dart — Wake-word parser for "Hey Dora"
+// ==============================================================
+// What this file does:
+//   Replaces the old "Munimji" wake word with "Dora".
+//
+//   Aliases: dora, doora, dohra, dhora, dorra
+//   Fillers (required by default): hey, hi, hii, ok, okay, arre
+//     (Strict mode ON → filler + name required, e.g. "hey dora")
+//     (Strict mode OFF → "dora" alone at the very start also works)
+//
+// stripWake() returns:
+//   - the command after the name (trimmed),  e.g. "Ramesh ko rice diya"
+//   - ''  (empty string) if only the name was said, i.e. activate → listen
+//   - null if the wake word was not found
+//
+// The Settings screen controls strict mode.
 
-const List<String> _wakeAliases = [
-  'munim ji',
-  'muneem ji',
-  'munimji',
-  'muneem',
-  'monimji',
-  'munim',
+// All recognised spellings / transcription variants of "Dora".
+const List<String> _doraAliases = [
+  'dora',
+  'doora',
+  'dohra',
+  'dhora',
+  'dorra',
 ];
 
-const Set<String> _fillers = {'hey', 'ok', 'okay', 'arre', 'are'};
+// Filler words that must precede the name in strict mode.
+const Set<String> _fillers = {'hey', 'hi', 'hii', 'ok', 'okay', 'arre'};
 
 /// Strips the wake word from [heard].
 ///
+/// [strictMode] — when true (default) the wake phrase must be a filler + name.
+///               When false, the name alone at the start is also accepted.
+///
 /// Returns:
-///   - the remaining command after the wake word (trimmed),
-///   - `''` (empty string) if only the wake word (plus optional fillers) was said,
-///   - `null` if no wake word was found near the start.
-String? stripWake(String heard) {
-  // Normalize whitespace and strip punctuation around words.
+///   - the remaining command string (trimmed) if wake word found and command follows,
+///   - '' (empty string) if only the wake word was said (→ play chime, listen),
+///   - null if no wake word was found near the start.
+String? stripWake(String heard, {bool strictMode = true}) {
+  // Normalise: lowercase, collapse whitespace, strip punctuation.
   final cleaned = heard
       .toLowerCase()
       .replaceAll(RegExp(r'[^\w\s]'), ' ')
@@ -33,23 +49,30 @@ String? stripWake(String heard) {
   final words = cleaned.split(' ');
   int idx = 0;
 
-  // Allow up to 2 leading filler words ("hey", "ok", "arre").
+  // Skip up to 2 leading filler words ("hey", "ok", "arre", …).
   while (idx < words.length && idx < 2 && _fillers.contains(words[idx])) {
     idx++;
   }
 
+  // In strict mode, at least one filler must have been consumed.
+  final hadFiller = idx > 0;
+  if (strictMode && !hadFiller) return null;
+
   if (idx >= words.length) return null;
 
-  final remainingText = words.sublist(idx).join(' ');
+  final remaining = words.sublist(idx).join(' ');
 
-  for (final alias in _wakeAliases) {
-    if (remainingText == alias) {
+  // Try each alias.
+  for (final alias in _doraAliases) {
+    if (remaining == alias) {
+      // Only the name was said.
       return '';
     }
-    if (remainingText.startsWith('$alias ')) {
-      return remainingText.substring(alias.length).trim();
+    if (remaining.startsWith('$alias ')) {
+      // Name followed by a command.
+      return remaining.substring(alias.length).trim();
     }
   }
 
-  return null;
+  return null;  // wake word not found
 }

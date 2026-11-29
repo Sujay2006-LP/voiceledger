@@ -211,3 +211,62 @@ def run_nlu(text: str) -> dict:
         "confidence": confidence,
         "slots":      slots,
     }
+
+
+# ---------------------------------------------------------------------------
+# Wake-word parser ("Hey Dora")
+# ---------------------------------------------------------------------------
+
+DORA_ALIASES = ("dora", "doora", "dohra", "dhora", "dorra")
+WAKE_FILLERS = {"hey", "hi", "hii", "ok", "okay", "arre"}
+
+
+def strip_wake(
+    text: str,
+    strict: bool = True,
+    extra_aliases: list[str] | None = None,
+) -> Optional[str]:
+    """
+    Strip the "Hey Dora" wake phrase from `text`.
+
+    • When `strict=True` (default): requires at least one filler
+      (hey, hi, hii, ok, okay, arre) followed by Dora (or an alias).
+    • When `strict=False`: Dora alone at the very start also works.
+
+    Returns:
+      - Remaining command string (trimmed) if a command follows the name.
+      - "" (empty string) if only the wake word was said.
+      - None if no wake word was detected near the start.
+    """
+    cleaned = re.sub(r"[^\w\s]", " ", text.lower())
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    if not cleaned:
+        return None
+
+    words = cleaned.split(" ")
+    idx = 0
+    while idx < len(words) and idx < 2 and words[idx] in WAKE_FILLERS:
+        idx += 1
+
+    if strict and idx == 0:
+        return None
+    if idx >= len(words):
+        return None
+
+    remaining = " ".join(words[idx:])
+    aliases = list(DORA_ALIASES)
+    if extra_aliases:
+        for a in extra_aliases:
+            norm = re.sub(r"\s+", " ", a.lower().strip())
+            if norm and norm not in aliases:
+                aliases.append(norm)
+
+    # Check longest aliases first so multi-word variants match before short ones.
+    aliases.sort(key=len, reverse=True)
+    for alias in aliases:
+        if remaining == alias:
+            return ""
+        if remaining.startswith(alias + " "):
+            return remaining[len(alias):].strip()
+
+    return None

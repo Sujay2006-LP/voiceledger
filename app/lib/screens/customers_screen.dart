@@ -206,24 +206,46 @@ class _CustomersScreenState extends State<CustomersScreen> {
                             subtitle: Text(
                               bal > 0 ? 'Owes ₹${bal.toStringAsFixed(0)}' : 'Settled',
                             ),
-                            trailing: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (bal > 0)
-                                  Icon(Icons.warning_amber_rounded,
-                                      color: theme.colorScheme.error, size: 18),
-                                const SizedBox(width: 4),
-                                Text(
-                                  '₹${bal.toStringAsFixed(0)}',
-                                  style: TextStyle(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.bold,
-                                    color: bal > 0
-                                        ? theme.colorScheme.error
-                                        : theme.colorScheme.primary,
-                                  ),
+                            trailing: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: bal > 0
+                                    ? theme.colorScheme.primaryContainer
+                                    : theme.colorScheme.surface,
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(
+                                  color: bal > 0
+                                      ? theme.colorScheme.primary
+                                      : theme.colorScheme.outline,
+                                  width: 1.5,
                                 ),
-                              ],
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    bal > 0
+                                        ? Icons.warning_amber_rounded
+                                        : Icons.check_circle_outline,
+                                    color: bal > 0
+                                        ? theme.colorScheme.onPrimaryContainer
+                                        : theme.colorScheme.onSurface,
+                                    size: 18,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    '₹${bal.toStringAsFixed(0)}',
+                                    style: TextStyle(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.bold,
+                                      color: bal > 0
+                                          ? theme.colorScheme.onPrimaryContainer
+                                          : theme.colorScheme.onSurface,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                             onTap: () async {
                               await Navigator.push(

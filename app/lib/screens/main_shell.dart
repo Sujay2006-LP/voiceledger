@@ -20,6 +20,7 @@ import '../l10n/strings.dart';
 import '../main.dart';
 import '../services/api_service.dart';
 import '../services/auth_service.dart';
+import '../services/command_router.dart';
 import '../services/speech_service.dart';
 import '../services/tts_service.dart';
 import '../services/voice_match_service.dart';
@@ -29,7 +30,9 @@ import 'home_screen.dart';
 import 'listening_screen.dart';
 import 'login_screen.dart';
 import 'more_screen.dart';
+import 'onboarding_screen.dart';
 import 'question_screen.dart';
+import 'reports_screen.dart';
 import 'review_screen.dart';
 import 'stock_screen.dart';
 import 'voice_screen.dart';
@@ -396,6 +399,15 @@ class _MainShellState extends State<MainShell> {
       return;
     }
 
+    // Deterministic command router runs BEFORE NLU on fresh commands.
+    if (draft == null && field == null) {
+      final localCmd = routeLocalCommand(text);
+      if (localCmd != null) {
+        await _executeLocalCommand(localCmd, text, token);
+        return;
+      }
+    }
+
     setState(() {
       _busy = true;
       _voiceState = VoiceFlowState.process;
@@ -535,6 +547,342 @@ class _MainShellState extends State<MainShell> {
     }
   }
 
+  Future<void> _executeLocalCommand(
+    LocalCommand cmd,
+    String rawText,
+    String token,
+  ) async {
+    setState(() {
+      _liveTranscript = rawText;
+      _offlinePreview = null;
+      _voiceBannerMessage = null;
+      _voiceState = VoiceFlowState.process;
+    });
+
+    switch (cmd.kind) {
+      case LocalCommandKind.goHome:
+        if (!mounted) return;
+        Navigator.of(context).popUntil((r) => r.isFirst);
+        setState(() {
+          _tabIndex = 0;
+          _voiceState = VoiceFlowState.idle;
+          _voiceBannerMessage = 'Home';
+        });
+        await _tts.speak('Home');
+        return;
+
+      case LocalCommandKind.goBack:
+        if (!mounted) return;
+        if (Navigator.of(context).canPop()) {
+          Navigator.of(context).pop();
+        } else {
+          setState(() => _tabIndex = 0);
+        }
+        setState(() => _voiceState = VoiceFlowState.idle);
+        await _tts.speak('Going back');
+        return;
+
+      case LocalCommandKind.readThisPage:
+        final summary = _buildCurrentPageSummary();
+        if (!mounted) return;
+        setState(() {
+          _voiceState = VoiceFlowState.idle;
+          _voiceBannerMessage = summary;
+        });
+        await _tts.speak(summary);
+        return;
+
+      case LocalCommandKind.dailyRevenue:
+        await _handleMenuAction('daily_revenue', speakResult: true);
+        if (mounted) setState(() => _voiceState = VoiceFlowState.idle);
+        return;
+
+      case LocalCommandKind.showUdhar:
+        await _handleMenuAction('udhar', speakResult: true);
+        if (mounted) setState(() => _voiceState = VoiceFlowState.idle);
+        return;
+
+      case LocalCommandKind.openKhata:
+        await _openKhataByName(token, cmd.customerQuery ?? '');
+        if (mounted) setState(() => _voiceState = VoiceFlowState.idle);
+        return;
+    }
+  }
+
+  String _buildCurrentPageSummary() {
+    switch (_tabIndex) {
+      case 0:
+        final todayTotal =
+            (_shopState?['today_total'] as num?)?.toStringAsFixed(0) ?? '0';
+        final pendingTotal =
+            (_shopState?['pending_total'] as num?)?.toStringAsFixed(0) ?? '0';
+        final lowCount = ((_shopState?['low_stock'] as List?) ?? []).length;
+        return "Home page. Today's sales: $todayTotal rupees. Pending udhar: $pendingTotal rupees. Low stock items: $lowCount.";
+      case 1:
+        return 'Customers and Khatas page. Tap any customer to open their khata or take payment.';
+      case 2:
+        return 'Dora Voice Assistant page. Tap the mic to speak or type a command below.';
+      case 3:
+        return 'Stock page. View product prices, units, quantities, and low stock warnings.';
+      default:
+        return 'More page. Open Reports, Settings, Voice Commands Help, Profile, or Logout.';
+    }
+  }
+
+  Future<void> _openKhataByName(String token, String query) async {
+    try {
+      final customers = await ApiService.getCustomers(token: token);
+      if (!mounted) return;
+      final match = matchCustomerName(query, customers);
+
+      if (match.exact != null) {
+        await _pushCustomerDetail(match.exact!, speakIntro: true);
+        return;
+      }
+
+      if (match.suggestions.isNotEmpty) {
+        final names =
+            match.suggestions.map((c) => c['name']?.toString() ?? '').toList();
+        await _tts.speak('Did you mean ${names.join(', or ')}?');
+        if (!mounted) return;
+        final chosen = await showDialog<Map<String, dynamic>>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Did you mean…?'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text('Multiple or close matches for "$query":'),
+                  const SizedBox(height: 12),
+                  for (final c in match.suggestions) ...[
+                    SizedBox(
+                      height: 56,
+                      child: OutlinedButton(
+                        onPressed: () => Navigator.pop(ctx, c),
+                        child: Text(
+                          '${c['name']} (₹${(c['balance'] as num?)?.toStringAsFixed(0) ?? 0})',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, null),
+                child: const Text('Cancel'),
+              ),
+            ],
+          ),
+        );
+        if (chosen != null && mounted) {
+          await _pushCustomerDetail(chosen, speakIntro: true);
+        }
+        return;
+      }
+
+      final msg = 'Could not find a khata for "$query".';
+      setState(() => _voiceBannerMessage = msg);
+      await _tts.speak(msg);
+    } on UnauthorizedException {
+      await _handleUnauthorized();
+    } catch (e) {
+      if (mounted) {
+        setState(() => _voiceBannerMessage = 'Error looking up khata: $e');
+      }
+    }
+  }
+
+  Future<void> _pushCustomerDetail(
+    Map<String, dynamic> customer, {
+    bool speakIntro = false,
+  }) async {
+    final name = customer['name']?.toString() ?? 'Customer';
+    final bal = (customer['balance'] as num?)?.toStringAsFixed(0) ?? '0';
+    if (speakIntro) {
+      await _tts.speak("Opening $name's khata. Balance is $bal rupees.");
+    }
+    if (!mounted) return;
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => CustomerDetailScreen(
+          customer: customer,
+          isOwner: _user?['role'] == 'owner',
+          onTakePayment: () {
+            Navigator.pop(context);
+            setState(() => _tabIndex = 2);
+            processVoiceOrText('$name ne payment diya');
+          },
+          onUnauthorized: _handleUnauthorized,
+        ),
+      ),
+    );
+    await refreshState();
+  }
+
+  Future<void> _handleMenuAction(
+    String action, {
+    bool speakResult = false,
+  }) async {
+    final token = await AuthService.getToken();
+    if (token == null) {
+      await _handleUnauthorized();
+      return;
+    }
+
+    switch (action) {
+      case 'daily_revenue':
+        await refreshState();
+        if (!mounted) return;
+        final total =
+            (_shopState?['today_total'] as num?)?.toStringAsFixed(0) ?? '0';
+        final msg = "Today's daily revenue is ₹$total.";
+        setState(() => _voiceBannerMessage = msg);
+        if (speakResult) await _tts.speak(msg);
+        return;
+
+      case 'items_remaining':
+        setState(() => _tabIndex = 3);
+        if (speakResult) await _tts.speak('Showing remaining stock items.');
+        return;
+
+      case 'all_khatas':
+        setState(() => _tabIndex = 1);
+        if (speakResult) await _tts.speak('Showing all khatas.');
+        return;
+
+      case 'udhar':
+      case 'completed_khatas':
+        try {
+          final customers = await ApiService.getCustomers(token: token);
+          if (!mounted) return;
+          final isUdhar = action == 'udhar';
+          final filtered = customers.where((c) {
+            final bal = (c['balance'] as num?)?.toDouble() ?? 0.0;
+            return isUdhar ? bal > 0 : bal <= 0;
+          }).toList();
+          final totalUdhar = filtered.fold<double>(
+            0,
+            (sum, c) => sum + ((c['balance'] as num?)?.toDouble() ?? 0.0),
+          );
+          if (speakResult) {
+            await _tts.speak(
+              isUdhar
+                  ? 'Total udhar is ${totalUdhar.toStringAsFixed(0)} rupees across ${filtered.length} customers.'
+                  : '${filtered.length} completed khatas.',
+            );
+          }
+          if (!mounted) return;
+          await showDialog<void>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: Text(isUdhar ? 'Udhar (Pending)' : 'Completed Khatas'),
+              content: SizedBox(
+                width: 400,
+                child: filtered.isEmpty
+                    ? Text(isUdhar
+                        ? 'No pending udhar.'
+                        : 'No completed khatas yet.')
+                    : ListView.builder(
+                        shrinkWrap: true,
+                        itemCount: filtered.length,
+                        itemBuilder: (_, i) {
+                          final c =
+                              Map<String, dynamic>.from(filtered[i] as Map);
+                          final bal =
+                              (c['balance'] as num?)?.toStringAsFixed(0) ?? '0';
+                          return ListTile(
+                            title: Text('${c['name']}'),
+                            trailing: Text(
+                              '₹$bal',
+                              style:
+                                  const TextStyle(fontWeight: FontWeight.bold),
+                            ),
+                            onTap: () {
+                              Navigator.pop(ctx);
+                              _pushCustomerDetail(c);
+                            },
+                          );
+                        },
+                      ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Close'),
+                ),
+              ],
+            ),
+          );
+        } on UnauthorizedException {
+          await _handleUnauthorized();
+        }
+        return;
+
+      case 'low_stock':
+        final lowStock = (_shopState?['low_stock'] as List?) ?? [];
+        if (speakResult) {
+          await _tts.speak('${lowStock.length} low stock items.');
+        }
+        if (!mounted) return;
+        await showDialog<void>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Low Stock Items'),
+            content: SizedBox(
+              width: 400,
+              child: lowStock.isEmpty
+                  ? const Text('All items are well stocked.')
+                  : ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: lowStock.length,
+                      itemBuilder: (_, i) {
+                        final p = lowStock[i] as Map;
+                        return ListTile(
+                          leading: const Icon(Icons.warning_amber_rounded),
+                          title: Text('${p['name']}'),
+                          trailing: Text('${p['stock']} ${p['unit'] ?? ''}'),
+                        );
+                      },
+                    ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Close'),
+              ),
+            ],
+          ),
+        );
+        return;
+
+      case 'reports':
+        if (!mounted) return;
+        await Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => ReportsScreen(onUnauthorized: _handleUnauthorized),
+          ),
+        );
+        return;
+
+      case 'how_it_works':
+        if (!mounted) return;
+        await Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => const OnboardingScreen(fromMenu: true),
+          ),
+        );
+        return;
+    }
+  }
+
   String _errorText(String code) {
     switch (code) {
       case 'nospeech':
@@ -567,12 +915,17 @@ class _MainShellState extends State<MainShell> {
         loading: _loadingState,
         error: _stateError,
         handsFree: _handsFree,
+        busy: _busy,
+        speechAvailable: _speechAvailable,
+        liveTranscript: _liveTranscript,
         voiceBannerMessage: _voiceBannerMessage,
         onRefresh: refreshState,
         onToggleHandsFree: _toggleHandsFree,
+        onTapMic: () => tapAndSpeak(),
         onQuickCommand: (prompt) => tapAndSpeak(prefillPrompt: prompt),
         onTrySample: processVoiceOrText,
         onGoToTab: (i) => setState(() => _tabIndex = i),
+        onMenuAction: _handleMenuAction,
       ),
       CustomersScreen(
         user: _user,
@@ -624,104 +977,186 @@ class _MainShellState extends State<MainShell> {
       ),
     ];
 
-    return Scaffold(
-      body: Column(
-        children: [
-          // Live "Listening for Dora" bar with one-tap off switch
-          if (_handsFree)
-            Material(
+    final isWide = MediaQuery.sizeOf(context).width >= 900;
+
+    final listeningBar = _handsFree
+        ? Container(
+            decoration: BoxDecoration(
               color: theme.colorScheme.primaryContainer,
-              child: SafeArea(
-                bottom: false,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                  child: Row(
-                    children: [
-                      Icon(Icons.hearing,
-                          color: theme.colorScheme.onPrimaryContainer),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          s['wake_listening'] ?? 'Listening for Dora',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                            color: theme.colorScheme.onPrimaryContainer,
-                          ),
+              border: Border(
+                bottom: BorderSide(color: theme.colorScheme.primary, width: 2),
+              ),
+            ),
+            child: SafeArea(
+              bottom: false,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                child: Row(
+                  children: [
+                    Icon(Icons.hearing,
+                        color: theme.colorScheme.onPrimaryContainer),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        s['wake_listening'] ?? 'Listening for Dora',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                          color: theme.colorScheme.onPrimaryContainer,
                         ),
                       ),
-                      Semantics(
-                        button: true,
-                        label: 'Turn off hands-free Dora listening',
-                        child: TextButton.icon(
-                          onPressed: () => _toggleHandsFree(false),
-                          icon: const Icon(Icons.mic_off),
-                          label: const Text('Off'),
-                        ),
+                    ),
+                    Semantics(
+                      button: true,
+                      label: 'Turn off hands-free Dora listening',
+                      child: OutlinedButton.icon(
+                        onPressed: () => _toggleHandsFree(false),
+                        icon: const Icon(Icons.mic_off),
+                        label: const Text('Off'),
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ),
             ),
-          Expanded(child: pages[_tabIndex]),
+          )
+        : const SizedBox.shrink();
+
+    return Scaffold(
+      body: Column(
+        children: [
+          listeningBar,
+          Expanded(
+            child: isWide
+                ? Row(
+                    children: [
+                      // Persistent side panel above 900px
+                      Container(
+                        width: 240,
+                        decoration: BoxDecoration(
+                          border: Border(
+                            right: BorderSide(
+                              color: theme.colorScheme.outline,
+                              width: 1.5,
+                            ),
+                          ),
+                        ),
+                        child: Column(
+                          children: [
+                            Expanded(
+                              child: NavigationRail(
+                                extended: true,
+                                selectedIndex: _tabIndex,
+                                onDestinationSelected: (i) =>
+                                    setState(() => _tabIndex = i),
+                                destinations: [
+                                  const NavigationRailDestination(
+                                    icon: Icon(Icons.home_outlined),
+                                    selectedIcon: Icon(Icons.home),
+                                    label: Text('Home'),
+                                  ),
+                                  NavigationRailDestination(
+                                    icon: const Icon(Icons.people_outline),
+                                    selectedIcon: const Icon(Icons.people),
+                                    label: Text(s['customers'] ?? 'Customers'),
+                                  ),
+                                  const NavigationRailDestination(
+                                    icon: Icon(Icons.mic_none),
+                                    selectedIcon: Icon(Icons.mic),
+                                    label: Text('Dora'),
+                                  ),
+                                  NavigationRailDestination(
+                                    icon: const Icon(Icons.inventory_2_outlined),
+                                    selectedIcon: const Icon(Icons.inventory_2),
+                                    label: Text(s['stock'] ?? 'Stock'),
+                                  ),
+                                  NavigationRailDestination(
+                                    icon: const Icon(Icons.more_horiz),
+                                    selectedIcon: const Icon(Icons.menu),
+                                    label: Text(s['more'] ?? 'More'),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.all(16),
+                              child: ElevatedButton.icon(
+                                onPressed: _busy ? null : () => tapAndSpeak(),
+                                icon: Icon(
+                                    _handsFree ? Icons.hearing : Icons.mic),
+                                label: const Text('Talk to Dora'),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Expanded(child: pages[_tabIndex]),
+                    ],
+                  )
+                : pages[_tabIndex],
+          ),
         ],
       ),
-      // Central prominent Dora mic button + 5-tab navigation
-      floatingActionButton: Semantics(
-        button: true,
-        label: 'Talk to Dora',
-        child: SizedBox(
-          width: 64,
-          height: 64,
-          child: FloatingActionButton(
-            heroTag: 'dora_fab',
-            onPressed: () {
-              if (_tabIndex == 2) {
-                tapAndSpeak();
-              } else {
-                setState(() => _tabIndex = 2);
-              }
-            },
-            backgroundColor: theme.colorScheme.primary,
-            foregroundColor: theme.colorScheme.onPrimary,
-            tooltip: 'Dora',
-            child: Icon(_handsFree ? Icons.hearing : Icons.mic, size: 32),
-          ),
-        ),
-      ),
-      floatingActionButtonLocation: FloatingActionButtonLocation.centerDocked,
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _tabIndex,
-        onDestinationSelected: (i) => setState(() => _tabIndex = i),
-        destinations: [
-          NavigationDestination(
-            icon: const Icon(Icons.home_outlined),
-            selectedIcon: const Icon(Icons.home),
-            label: 'Home',
-          ),
-          NavigationDestination(
-            icon: const Icon(Icons.people_outline),
-            selectedIcon: const Icon(Icons.people),
-            label: s['customers'] ?? 'Customers',
-          ),
-          NavigationDestination(
-            icon: const Icon(Icons.mic_none),
-            selectedIcon: const Icon(Icons.mic),
-            label: 'Dora',
-          ),
-          NavigationDestination(
-            icon: const Icon(Icons.inventory_2_outlined),
-            selectedIcon: const Icon(Icons.inventory_2),
-            label: s['stock'] ?? 'Stock',
-          ),
-          NavigationDestination(
-            icon: const Icon(Icons.more_horiz),
-            selectedIcon: const Icon(Icons.menu),
-            label: s['more'] ?? 'More',
-          ),
-        ],
-      ),
+      // Central prominent Dora mic button + 5-tab navigation (mobile/tablet < 900px)
+      floatingActionButton: isWide
+          ? null
+          : Semantics(
+              button: true,
+              label: 'Talk to Dora',
+              child: SizedBox(
+                width: 64,
+                height: 64,
+                child: FloatingActionButton(
+                  heroTag: 'dora_fab',
+                  onPressed: () {
+                    if (_tabIndex == 2) {
+                      tapAndSpeak();
+                    } else {
+                      setState(() => _tabIndex = 2);
+                    }
+                  },
+                  backgroundColor: theme.colorScheme.primary,
+                  foregroundColor: theme.colorScheme.onPrimary,
+                  tooltip: 'Dora',
+                  child: Icon(_handsFree ? Icons.hearing : Icons.mic, size: 32),
+                ),
+              ),
+            ),
+      floatingActionButtonLocation:
+          isWide ? null : FloatingActionButtonLocation.centerDocked,
+      bottomNavigationBar: isWide
+          ? null
+          : NavigationBar(
+              selectedIndex: _tabIndex,
+              onDestinationSelected: (i) => setState(() => _tabIndex = i),
+              destinations: [
+                const NavigationDestination(
+                  icon: Icon(Icons.home_outlined),
+                  selectedIcon: Icon(Icons.home),
+                  label: 'Home',
+                ),
+                NavigationDestination(
+                  icon: const Icon(Icons.people_outline),
+                  selectedIcon: const Icon(Icons.people),
+                  label: s['customers'] ?? 'Customers',
+                ),
+                const NavigationDestination(
+                  icon: Icon(Icons.mic_none),
+                  selectedIcon: Icon(Icons.mic),
+                  label: 'Dora',
+                ),
+                NavigationDestination(
+                  icon: const Icon(Icons.inventory_2_outlined),
+                  selectedIcon: const Icon(Icons.inventory_2),
+                  label: s['stock'] ?? 'Stock',
+                ),
+                NavigationDestination(
+                  icon: const Icon(Icons.more_horiz),
+                  selectedIcon: const Icon(Icons.menu),
+                  label: s['more'] ?? 'More',
+                ),
+              ],
+            ),
     );
   }
 }

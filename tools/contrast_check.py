@@ -1,8 +1,9 @@
 """
 tools/contrast_check.py — WCAG 2.1 colour contrast checker for app_theme.dart
 ============================================================================
-Computes the exact relative luminance and contrast ratio for every colour
-pair defined in app/lib/theme/app_theme.dart.
+Computes the exact relative luminance and contrast ratio for every B&W
+colour pair defined in app/lib/theme/app_theme.dart (#FFFFFF, #000000,
+#595959, #E6E6E6).
 """
 
 
@@ -24,28 +25,27 @@ def contrast_ratio(fg: str, bg: str) -> float:
 
 
 PAIRS = [
-    ("Light: body text on light bg",      "#14171A", "#F6F7F9", 4.5),
-    ("Light: white text on primary",      "#FFFFFF", "#0B6B4F", 4.5),
-    ("Light: primary on white card",      "#0B6B4F", "#FFFFFF", 4.5),
-    ("Light: accent amber on white",      "#B45309", "#FFFFFF", 4.5),
-    ("Light: error red on white",         "#B42318", "#FFFFFF", 4.5),
-    ("Dark: body text on dark bg",        "#EEF1F4", "#11151A", 4.5),
-    ("Dark: primary green on dark bg",    "#34C28F", "#11151A", 4.5),
-    ("Dark: dark text on primary btn",    "#11151A", "#34C28F", 4.5),
-    ("Dark: body text on dark card",      "#EEF1F4", "#1E2535", 4.5),
-    ("HighContrast: white on black",      "#FFFFFF", "#000000", 4.5),
-    ("HighContrast: black on white",      "#000000", "#FFFFFF", 4.5),
-    ("HighContrast: yellow focus on blk", "#FFE000", "#000000", 3.0),
+    ("Light: primary text on white",       "#000000", "#FFFFFF", 4.5),
+    ("Light: muted text on white",         "#595959", "#FFFFFF", 4.5),
+    ("Light: white text on primary btn",   "#FFFFFF", "#000000", 4.5),
+    ("Light: white text on secondary",     "#FFFFFF", "#595959", 4.5),
+    ("Light: black text on light grey",    "#000000", "#E6E6E6", 4.5),
+    ("Light: dark grey text on light grey","#595959", "#E6E6E6", 4.5),
+    ("Dark: primary text on black",        "#FFFFFF", "#000000", 4.5),
+    ("Dark: muted text on black",          "#E6E6E6", "#000000", 4.5),
+    ("Dark: black text on primary btn",    "#000000", "#FFFFFF", 4.5),
+    ("Dark: white text on dark grey card", "#FFFFFF", "#595959", 4.5),
+    ("Dark: black text on light grey",     "#000000", "#E6E6E6", 4.5),
 ]
 
 if __name__ == "__main__":
-    print(f"{'Pair':<36} {'FG':<9} {'BG':<9} {'Ratio':>6} {'Min':>5} {'Pass'}")
-    print("-" * 74)
+    print(f"{'Pair':<40} {'FG':<9} {'BG':<9} {'Ratio':>6} {'Min':>5} {'Pass'}")
+    print("-" * 78)
     all_ok = True
     for name, fg, bg, req in PAIRS:
         ratio = contrast_ratio(fg, bg)
         ok = ratio >= req
         if not ok:
             all_ok = False
-        print(f"{name:<36} {fg:<9} {bg:<9} {ratio:6.2f} {req:5.1f} {'PASS' if ok else 'FAIL'}")
+        print(f"{name:<40} {fg:<9} {bg:<9} {ratio:6.2f} {req:5.1f} {'PASS' if ok else 'FAIL'}")
     raise SystemExit(0 if all_ok else 1)

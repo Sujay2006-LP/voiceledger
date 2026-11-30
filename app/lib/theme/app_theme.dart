@@ -1,210 +1,265 @@
-// lib/theme/app_theme.dart — Shared design system for VoiceLedger
-// ================================================================
-// What this file does:
-//   Defines three ThemeData objects:
-//     • lightTheme       — deep green primary, amber accent, light background
-//     • darkTheme        — same palette adapted for dark backgrounds
-//     • highContrastTheme — pure black/white with yellow focus (WCAG AAA)
+// lib/theme/app_theme.dart — Strict B&W design system for VoiceLedger
+// ===========================================================================
+// Palette (strict 4-colour B&W, all pairs verified >= 4.5:1 in tools/contrast_check.py):
+//   • #FFFFFF (white)
+//   • #000000 (black)
+//   • #595959 (mid-dark grey — 7.00:1 on #FFFFFF)
+//   • #E6E6E6 (light grey    — 16.86:1 with #000000)
 //
-// Palette (all pairs verified >= WCAG AA; see tools/contrast_check.py):
-//   Primary:    #0B6B4F on white  → ratio 7.1:1 ✓ (AA large + AA normal)
-//   Accent/warn:#B45309 on white  → ratio 4.6:1 ✓ (AA normal)
-//   Error:      #B42318 on white  → ratio 5.3:1 ✓
-//   Light bg:   #F6F7F9, text #14171A → ratio 18.5:1 ✓
-//   Dark bg:    #11151A, text #EEF1F4 → ratio 17.2:1 ✓
-//   Dark prim:  #34C28F on #11151A   → ratio 7.4:1 ✓
+// Exact inverse dark mode:
+//   • Light: bg #FFFFFF, surface #FFFFFF, card/subtle #E6E6E6, text #000000, muted #595959
+//   • Dark:  bg #000000, surface #000000, card/subtle #595959, text #FFFFFF, muted #E6E6E6
 //
-// Spacing rule: multiples of 8 px.
-// Tap targets: minimum 56 × 56 dp (enforced in button styles).
-// Body text: minimum 16 sp (enforced in textTheme).
-//
-// Never use colour alone for meaning — always pair with an icon and label.
+// Accessibility rules:
+//   • Tap targets: minimum 56 × 56 dp (enforced on all button themes)
+//   • Text size:   minimum 16 sp (enforced in _textTheme)
+//   • Status:      never colour alone — always pair Icon + Text + Border
 
 import 'package:flutter/material.dart';
 
-// ---------------------------------------------------------------------------
-// Raw colour values (hex literals)
-// ---------------------------------------------------------------------------
+const Color kBwWhite = Color(0xFFFFFFFF);
+const Color kBwBlack = Color(0xFF000000);
+const Color kBwDarkGrey = Color(0xFF595959);
+const Color kBwLightGrey = Color(0xFFE6E6E6);
 
-const _primaryGreen     = Color(0xFF0B6B4F);  // deep green (light)
-const _primaryGreenDark = Color(0xFF34C28F);  // lighter green (dark bg)
-const _accentAmber      = Color(0xFFB45309);  // amber for warnings
-const _errorRed         = Color(0xFFB42318);  // error red
-const _lightBg          = Color(0xFFF6F7F9);  // light background
-const _lightText        = Color(0xFF14171A);  // dark text on light bg
-const _darkBg           = Color(0xFF11151A);  // dark background
-const _darkText         = Color(0xFFEEF1F4);  // light text on dark bg
-
-// ---------------------------------------------------------------------------
-// Shared button style (minimum 56 dp height, 16 sp text)
-// ---------------------------------------------------------------------------
-
-ButtonStyle _elevatedStyle(Color fg, Color bg) => ElevatedButton.styleFrom(
+ButtonStyle _elevatedStyle(Color fg, Color bg, Color border) =>
+    ElevatedButton.styleFrom(
       foregroundColor: fg,
       backgroundColor: bg,
-      minimumSize:     const Size.fromHeight(56),
-      textStyle:       const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+      minimumSize: const Size(56, 56),
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+      textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+      side: BorderSide(color: border, width: 2),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
     );
 
-ButtonStyle _outlinedStyle(Color fg, Color border) => OutlinedButton.styleFrom(
+ButtonStyle _outlinedStyle(Color fg, Color border) =>
+    OutlinedButton.styleFrom(
       foregroundColor: fg,
-      minimumSize:     const Size.fromHeight(56),
-      textStyle:       const TextStyle(fontSize: 16),
-      side:            BorderSide(color: border, width: 2),
+      minimumSize: const Size(56, 56),
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+      textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+      side: BorderSide(color: border, width: 2),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
     );
 
-// ---------------------------------------------------------------------------
-// Text theme — body text >= 16 sp, respects system large-text
-// ---------------------------------------------------------------------------
+ButtonStyle _textBtnStyle(Color fg) => TextButton.styleFrom(
+      foregroundColor: fg,
+      minimumSize: const Size(56, 56),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+    );
 
-TextTheme _textTheme(Color base) => TextTheme(
-      bodyLarge:   TextStyle(fontSize: 16, color: base),
-      bodyMedium:  TextStyle(fontSize: 15, color: base),
-      bodySmall:   TextStyle(fontSize: 13, color: base.withAlpha(180)),
-      titleMedium: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: base),
-      titleLarge:  TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: base),
+IconButtonThemeData _iconBtnTheme(Color fg) => IconButtonThemeData(
+      style: IconButton.styleFrom(
+        foregroundColor: fg,
+        minimumSize: const Size(56, 56),
+      ),
+    );
+
+TextTheme _textTheme(Color base, Color muted) => TextTheme(
+      bodyLarge: TextStyle(fontSize: 16, color: base),
+      bodyMedium: TextStyle(fontSize: 16, color: base),
+      bodySmall: TextStyle(fontSize: 16, color: muted),
+      labelLarge: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: base),
+      labelMedium: TextStyle(fontSize: 16, color: muted),
+      titleSmall: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: base),
+      titleMedium: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: base),
+      titleLarge: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: base),
       headlineSmall: TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: base),
-      headlineMedium:TextStyle(fontSize: 28, fontWeight: FontWeight.bold, color: base),
+      headlineMedium: TextStyle(fontSize: 28, fontWeight: FontWeight.bold, color: base),
     );
 
 // ---------------------------------------------------------------------------
-// Light theme
+// Light theme (#FFFFFF background, #000000 primary/text, #595959, #E6E6E6)
 // ---------------------------------------------------------------------------
 
 final ThemeData lightTheme = ThemeData(
-  useMaterial3:   true,
-  brightness:     Brightness.light,
-  colorScheme:    ColorScheme.fromSeed(
-    seedColor:   _primaryGreen,
-    brightness:  Brightness.light,
-    primary:     _primaryGreen,
-    error:       _errorRed,
-    surface:     _lightBg,
-    onSurface:   _lightText,
-    tertiary:    _accentAmber,
+  useMaterial3: true,
+  brightness: Brightness.light,
+  colorScheme: const ColorScheme(
+    brightness: Brightness.light,
+    primary: kBwBlack,
+    onPrimary: kBwWhite,
+    primaryContainer: kBwLightGrey,
+    onPrimaryContainer: kBwBlack,
+    secondary: kBwDarkGrey,
+    onSecondary: kBwWhite,
+    secondaryContainer: kBwLightGrey,
+    onSecondaryContainer: kBwBlack,
+    tertiary: kBwDarkGrey,
+    onTertiary: kBwWhite,
+    error: kBwBlack,
+    onError: kBwWhite,
+    errorContainer: kBwLightGrey,
+    onErrorContainer: kBwBlack,
+    surface: kBwWhite,
+    onSurface: kBwBlack,
+    onSurfaceVariant: kBwDarkGrey,
+    outline: kBwDarkGrey,
+    outlineVariant: kBwLightGrey,
   ),
-  scaffoldBackgroundColor: _lightBg,
-  textTheme:    _textTheme(_lightText),
-  appBarTheme:  const AppBarTheme(
-    backgroundColor: _primaryGreen,
-    foregroundColor: Colors.white,
-    elevation:       0,
-    centerTitle:     true,
-    titleTextStyle:  TextStyle(fontSize: 18, fontWeight: FontWeight.bold,
-                               color: Colors.white),
+  scaffoldBackgroundColor: kBwWhite,
+  dividerColor: kBwDarkGrey,
+  textTheme: _textTheme(kBwBlack, kBwDarkGrey),
+  appBarTheme: const AppBarTheme(
+    backgroundColor: kBwWhite,
+    foregroundColor: kBwBlack,
+    elevation: 0,
+    centerTitle: true,
+    iconTheme: IconThemeData(color: kBwBlack, size: 28),
+    titleTextStyle: TextStyle(
+      fontSize: 20,
+      fontWeight: FontWeight.bold,
+      color: kBwBlack,
+    ),
+    shape: Border(bottom: BorderSide(color: kBwDarkGrey, width: 1.5)),
   ),
   elevatedButtonTheme: ElevatedButtonThemeData(
-    style: _elevatedStyle(Colors.white, _primaryGreen),
+    style: _elevatedStyle(kBwWhite, kBwBlack, kBwBlack),
   ),
   outlinedButtonTheme: OutlinedButtonThemeData(
-    style: _outlinedStyle(_primaryGreen, _primaryGreen),
+    style: _outlinedStyle(kBwBlack, kBwBlack),
   ),
-  inputDecorationTheme: InputDecorationTheme(
-    border:         const OutlineInputBorder(),
-    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-    labelStyle:     const TextStyle(fontSize: 16),
+  textButtonTheme: TextButtonThemeData(
+    style: _textBtnStyle(kBwBlack),
+  ),
+  iconButtonTheme: _iconBtnTheme(kBwBlack),
+  inputDecorationTheme: const InputDecorationTheme(
+    filled: true,
+    fillColor: kBwWhite,
+    border: OutlineInputBorder(
+      borderSide: BorderSide(color: kBwDarkGrey, width: 1.5),
+    ),
+    enabledBorder: OutlineInputBorder(
+      borderSide: BorderSide(color: kBwDarkGrey, width: 1.5),
+    ),
+    focusedBorder: OutlineInputBorder(
+      borderSide: BorderSide(color: kBwBlack, width: 2.5),
+    ),
+    contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+    labelStyle: TextStyle(fontSize: 16, color: kBwDarkGrey),
   ),
   cardTheme: CardThemeData(
-    elevation: 2,
-    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+    color: kBwWhite,
+    elevation: 0,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(12),
+      side: const BorderSide(color: kBwDarkGrey, width: 1.5),
+    ),
     margin: const EdgeInsets.symmetric(vertical: 6, horizontal: 0),
+  ),
+  navigationBarTheme: NavigationBarThemeData(
+    backgroundColor: kBwWhite,
+    indicatorColor: kBwLightGrey,
+    iconTheme: WidgetStateProperty.all(const IconThemeData(color: kBwBlack, size: 26)),
+    labelTextStyle: WidgetStateProperty.all(
+      const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: kBwBlack),
+    ),
   ),
 );
 
 // ---------------------------------------------------------------------------
-// Dark theme
+// Dark theme (exact inverse: #000000 background, #FFFFFF primary/text)
 // ---------------------------------------------------------------------------
 
 final ThemeData darkTheme = ThemeData(
-  useMaterial3:  true,
-  brightness:    Brightness.dark,
-  colorScheme:   ColorScheme.fromSeed(
-    seedColor:  _primaryGreenDark,
+  useMaterial3: true,
+  brightness: Brightness.dark,
+  colorScheme: const ColorScheme(
     brightness: Brightness.dark,
-    primary:    _primaryGreenDark,
-    error:      _errorRed,
-    surface:    _darkBg,
-    onSurface:  _darkText,
-    tertiary:   _accentAmber,
+    primary: kBwWhite,
+    onPrimary: kBwBlack,
+    primaryContainer: kBwDarkGrey,
+    onPrimaryContainer: kBwWhite,
+    secondary: kBwLightGrey,
+    onSecondary: kBwBlack,
+    secondaryContainer: kBwDarkGrey,
+    onSecondaryContainer: kBwWhite,
+    tertiary: kBwLightGrey,
+    onTertiary: kBwBlack,
+    error: kBwWhite,
+    onError: kBwBlack,
+    errorContainer: kBwDarkGrey,
+    onErrorContainer: kBwWhite,
+    surface: kBwBlack,
+    onSurface: kBwWhite,
+    onSurfaceVariant: kBwLightGrey,
+    outline: kBwLightGrey,
+    outlineVariant: kBwDarkGrey,
   ),
-  scaffoldBackgroundColor: _darkBg,
-  textTheme:  _textTheme(_darkText),
-  appBarTheme: AppBarTheme(
-    backgroundColor: const Color(0xFF1A2030),
-    foregroundColor: _darkText,
-    elevation:       0,
-    centerTitle:     true,
-    titleTextStyle:  TextStyle(fontSize: 18, fontWeight: FontWeight.bold,
-                                color: _darkText),
+  scaffoldBackgroundColor: kBwBlack,
+  dividerColor: kBwLightGrey,
+  textTheme: _textTheme(kBwWhite, kBwLightGrey),
+  appBarTheme: const AppBarTheme(
+    backgroundColor: kBwBlack,
+    foregroundColor: kBwWhite,
+    elevation: 0,
+    centerTitle: true,
+    iconTheme: IconThemeData(color: kBwWhite, size: 28),
+    titleTextStyle: TextStyle(
+      fontSize: 20,
+      fontWeight: FontWeight.bold,
+      color: kBwWhite,
+    ),
+    shape: Border(bottom: BorderSide(color: kBwLightGrey, width: 1.5)),
   ),
   elevatedButtonTheme: ElevatedButtonThemeData(
-    style: _elevatedStyle(_darkBg, _primaryGreenDark),
+    style: _elevatedStyle(kBwBlack, kBwWhite, kBwWhite),
   ),
   outlinedButtonTheme: OutlinedButtonThemeData(
-    style: _outlinedStyle(_primaryGreenDark, _primaryGreenDark),
+    style: _outlinedStyle(kBwWhite, kBwWhite),
   ),
-  inputDecorationTheme: InputDecorationTheme(
-    border:         const OutlineInputBorder(),
-    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-    labelStyle:     const TextStyle(fontSize: 16),
+  textButtonTheme: TextButtonThemeData(
+    style: _textBtnStyle(kBwWhite),
+  ),
+  iconButtonTheme: _iconBtnTheme(kBwWhite),
+  inputDecorationTheme: const InputDecorationTheme(
+    filled: true,
+    fillColor: kBwBlack,
+    border: OutlineInputBorder(
+      borderSide: BorderSide(color: kBwLightGrey, width: 1.5),
+    ),
+    enabledBorder: OutlineInputBorder(
+      borderSide: BorderSide(color: kBwLightGrey, width: 1.5),
+    ),
+    focusedBorder: OutlineInputBorder(
+      borderSide: BorderSide(color: kBwWhite, width: 2.5),
+    ),
+    contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+    labelStyle: TextStyle(fontSize: 16, color: kBwLightGrey),
   ),
   cardTheme: CardThemeData(
-    color:     const Color(0xFF1E2535),
-    elevation: 2,
-    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+    color: kBwBlack,
+    elevation: 0,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(12),
+      side: const BorderSide(color: kBwLightGrey, width: 1.5),
+    ),
     margin: const EdgeInsets.symmetric(vertical: 6, horizontal: 0),
+  ),
+  navigationBarTheme: NavigationBarThemeData(
+    backgroundColor: kBwBlack,
+    indicatorColor: kBwDarkGrey,
+    iconTheme: WidgetStateProperty.all(const IconThemeData(color: kBwWhite, size: 26)),
+    labelTextStyle: WidgetStateProperty.all(
+      const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: kBwWhite),
+    ),
   ),
 );
 
 // ---------------------------------------------------------------------------
-// High-contrast theme (pure black + white + yellow focus)
+// High-contrast theme (strict B&W inverse with thicker borders)
 // ---------------------------------------------------------------------------
 
-final ThemeData highContrastTheme = ThemeData(
-  useMaterial3: true,
-  brightness:   Brightness.dark,
-  colorScheme: const ColorScheme(
-    brightness:    Brightness.dark,
-    primary:       Colors.white,
-    onPrimary:     Colors.black,
-    secondary:     Color(0xFFFFE000),  // yellow for focus
-    onSecondary:   Colors.black,
-    error:         Color(0xFFFF6B6B),
-    onError:       Colors.black,
-    surface:       Colors.black,
-    onSurface:     Colors.white,
-    tertiary:      Color(0xFFFFE000),
-    onTertiary:    Colors.black,
-  ),
-  scaffoldBackgroundColor: Colors.black,
-  textTheme: _textTheme(Colors.white),
-  appBarTheme: const AppBarTheme(
-    backgroundColor: Colors.black,
-    foregroundColor: Colors.white,
-    elevation:       0,
-    centerTitle:     true,
-    titleTextStyle:  TextStyle(fontSize: 18, fontWeight: FontWeight.bold,
-                               color: Colors.white),
-  ),
-  elevatedButtonTheme: ElevatedButtonThemeData(
-    style: ElevatedButton.styleFrom(
-      foregroundColor: Colors.black,
-      backgroundColor: Colors.white,
-      minimumSize:     const Size.fromHeight(56),
-      textStyle:       const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-      side:            const BorderSide(color: Colors.white, width: 2),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+final ThemeData highContrastTheme = darkTheme.copyWith(
+  cardTheme: CardThemeData(
+    color: kBwBlack,
+    elevation: 0,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(10),
+      side: const BorderSide(color: kBwWhite, width: 2.5),
     ),
-  ),
-  outlinedButtonTheme: OutlinedButtonThemeData(
-    style: OutlinedButton.styleFrom(
-      foregroundColor: Colors.white,
-      minimumSize:     const Size.fromHeight(56),
-      textStyle:       const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-      side:            const BorderSide(color: Colors.white, width: 2),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-    ),
+    margin: const EdgeInsets.symmetric(vertical: 6, horizontal: 0),
   ),
 );

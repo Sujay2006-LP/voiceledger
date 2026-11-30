@@ -226,25 +226,30 @@ class _StockScreenState extends State<StockScreen> {
                                 if (isLow)
                                   Container(
                                     padding: const EdgeInsets.symmetric(
-                                        horizontal: 8, vertical: 4),
+                                        horizontal: 10, vertical: 4),
                                     decoration: BoxDecoration(
-                                      color: theme.colorScheme.errorContainer,
+                                      color: theme.colorScheme.primaryContainer,
                                       borderRadius: BorderRadius.circular(8),
+                                      border: Border.all(
+                                        color: theme.colorScheme.primary,
+                                        width: 1.5,
+                                      ),
                                     ),
                                     child: Row(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
                                         Icon(Icons.warning_amber_rounded,
-                                            size: 16,
-                                            color: theme.colorScheme.error),
+                                            size: 18,
+                                            color: theme
+                                                .colorScheme.onPrimaryContainer),
                                         const SizedBox(width: 4),
                                         Text(
                                           'Low stock',
                                           style: TextStyle(
-                                            fontSize: 13,
+                                            fontSize: 16,
                                             fontWeight: FontWeight.bold,
                                             color: theme
-                                                .colorScheme.onErrorContainer,
+                                                .colorScheme.onPrimaryContainer,
                                           ),
                                         ),
                                       ],

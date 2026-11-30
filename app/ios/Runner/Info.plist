@@ -12,6 +12,8 @@
 	<string>VoiceLedger uses the microphone to record spoken ledger entries.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>VoiceLedger converts your spoken commands into ledger entries.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>VoiceLedger connects to your local VoiceLedger server on the shop Wi-Fi network.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>

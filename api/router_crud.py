@@ -41,7 +41,8 @@ router = APIRouter()
 
 class CustomerIn(BaseModel):
     name:    str   = Field(..., min_length=1, max_length=100)
-    balance: float = Field(0.0)
+    # F-04: starting balance must not be negative.
+    balance: float = Field(0.0, ge=0)
 
 class CustomerUpdate(BaseModel):
     name: str = Field(..., min_length=1, max_length=100)
@@ -49,14 +50,17 @@ class CustomerUpdate(BaseModel):
 class ProductIn(BaseModel):
     name:  str   = Field(..., min_length=1, max_length=100)
     unit:  str   = Field(..., min_length=1, max_length=20)
-    price: float = Field(..., ge=0)
+    # F-03: price must be strictly positive on create.
+    price: float = Field(..., gt=0)
     stock: float = Field(0.0, ge=0)
 
 class ProductUpdate(BaseModel):
-    name:  Optional[str]   = None
-    unit:  Optional[str]   = None
-    price: Optional[float] = None
-    stock: Optional[float] = None
+    # F-08: when name/unit are supplied they must not be empty strings.
+    # F-03: when price is supplied it must be strictly positive.
+    name:  Optional[str]   = Field(None, min_length=1, max_length=100)
+    unit:  Optional[str]   = Field(None, min_length=1, max_length=20)
+    price: Optional[float] = Field(None, gt=0)
+    stock: Optional[float] = Field(None, ge=0)
 
 
 # ---------------------------------------------------------------------------
@@ -98,10 +102,18 @@ def update_customer(
     req:  CustomerUpdate,
     user: dict = Depends(auth.get_current_user),
 ):
-    """Rename a customer. Returns 404 if the customer does not belong to this user."""
+    """Rename a customer. Returns 404 if the customer does not belong to this user.
+    Returns 409 if the new name collides with another customer in this user's shop."""
     uid = user["id"]
     if not db.get_customer_by_id(cid, uid):
         raise HTTPException(status_code=404, detail="Customer not found.")
+    # F-09: check for duplicate name before writing so we return 409, not 500.
+    existing = db.get_customer_by_name(req.name, uid)
+    if existing and existing["id"] != cid:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Customer '{req.name}' already exists.",
+        )
     with db.get_conn() as conn:
         conn.execute(
             "UPDATE customers SET name = ? WHERE id = ? AND user_id = ?",

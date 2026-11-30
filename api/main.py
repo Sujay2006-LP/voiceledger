@@ -274,6 +274,8 @@ def confirm(req: ConfirmRequest, user: dict = Depends(auth.get_current_user)):
         raise HTTPException(status_code=422, detail="item is required for sales")
     if draft.get("amount") is None:
         raise HTTPException(status_code=422, detail="amount is required")
+    if float(draft["amount"]) <= 0:
+        raise HTTPException(status_code=422, detail="amount must be greater than zero")
 
     # Resolve customer name → ID, scoped to this user.
     customer = db.get_customer_by_name(draft["customer"], uid)
@@ -288,6 +290,12 @@ def confirm(req: ConfirmRequest, user: dict = Depends(auth.get_current_user)):
         if not product:
             raise HTTPException(status_code=404, detail=f"Product '{draft['item']}' not found")
         product_id = product["id"]
+
+    # Reject non-positive quantities for sales (which require a product).
+    if draft["intent"] == "sale":
+        qty = draft.get("qty")
+        if qty is None or float(qty) <= 0:
+            raise HTTPException(status_code=422, detail="qty must be greater than zero for sales")
 
     # Persist atomically, scoped to this user.
     try:

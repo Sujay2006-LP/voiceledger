@@ -25,7 +25,7 @@ What this file does:
     GET    /api/reports/summary?days=7       — sales/payment summary
 """
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from typing import Optional
 
@@ -255,9 +255,23 @@ def delete_product(
 # Reports
 # ---------------------------------------------------------------------------
 
+# F-05: cap maximum report window to 365 days to prevent unbounded queries.
+# F-12: reject days <= 0 to avoid misleading results from future-looking dates.
+REPORT_DAYS_MIN = 1
+REPORT_DAYS_MAX = 365
+
+
 @router.get("/api/reports/summary")
 def reports_summary(
-    days: int  = 7,
+    days: int  = Query(
+        default=7,
+        ge=REPORT_DAYS_MIN,
+        le=REPORT_DAYS_MAX,
+        description=(
+            f"Number of days to include in the report (1–{REPORT_DAYS_MAX}). "
+            "Values outside this range return HTTP 422."
+        ),
+    ),
     user: dict = Depends(auth.get_current_user),
 ):
     """
@@ -267,53 +281,66 @@ def reports_summary(
       • sales_by_day     — list of {date, amount} for the bar chart
       • top_items        — top 5 products by sales count
       • top_debtors      — top 5 customers by outstanding balance
+
+    `days` must be between 1 and 365 (inclusive); values outside that range
+    return HTTP 422 Unprocessable Entity.
     """
     uid = user["id"]
-    with db.get_conn() as conn:
-        # Daily sales aggregated (this user only).
-        sales_by_day = conn.execute(
-            """SELECT DATE(created_at) AS day, SUM(amount) AS amount
-               FROM transactions
-               WHERE user_id = ?
-                 AND kind = 'sale'
-                 AND DATE(created_at) >= DATE('now', ? || ' days')
-               GROUP BY day
-               ORDER BY day""",
-            (uid, f"-{days}"),
-        ).fetchall()
+    # F-06: wrap all DB work in a try/except so internal errors are never
+    # surfaced verbatim in the HTTP response body.
+    try:
+        with db.get_conn() as conn:
+            # Daily sales aggregated (this user only).
+            sales_by_day = conn.execute(
+                """SELECT DATE(created_at) AS day, SUM(amount) AS amount
+                   FROM transactions
+                   WHERE user_id = ?
+                     AND kind = 'sale'
+                     AND DATE(created_at) >= DATE('now', ? || ' days')
+                   GROUP BY day
+                   ORDER BY day""",
+                (uid, f"-{days}"),
+            ).fetchall()
 
-        # Totals (this user only).
-        totals = conn.execute(
-            """SELECT
-                 SUM(CASE WHEN kind='sale'    THEN amount ELSE 0 END) AS total_sales,
-                 SUM(CASE WHEN kind='payment' THEN amount ELSE 0 END) AS total_payments
-               FROM transactions
-               WHERE user_id = ?
-                 AND DATE(created_at) >= DATE('now', ? || ' days')""",
-            (uid, f"-{days}"),
-        ).fetchone()
+            # Totals (this user only).
+            totals = conn.execute(
+                """SELECT
+                     SUM(CASE WHEN kind='sale'    THEN amount ELSE 0 END) AS total_sales,
+                     SUM(CASE WHEN kind='payment' THEN amount ELSE 0 END) AS total_payments
+                   FROM transactions
+                   WHERE user_id = ?
+                     AND DATE(created_at) >= DATE('now', ? || ' days')""",
+                (uid, f"-{days}"),
+            ).fetchone()
 
-        # Top items (by number of sale transactions involving them, this user only).
-        top_items = conn.execute(
-            """SELECT p.name, COUNT(*) AS count, SUM(t.amount) AS amount
-               FROM transactions t
-               JOIN products p ON t.product_id = p.id AND p.user_id = t.user_id
-               WHERE t.user_id = ?
-                 AND t.kind = 'sale'
-                 AND DATE(t.created_at) >= DATE('now', ? || ' days')
-               GROUP BY p.name
-               ORDER BY count DESC
-               LIMIT 5""",
-            (uid, f"-{days}"),
-        ).fetchall()
+            # Top items (by number of sale transactions involving them, this user only).
+            top_items = conn.execute(
+                """SELECT p.name, COUNT(*) AS count, SUM(t.amount) AS amount
+                   FROM transactions t
+                   JOIN products p ON t.product_id = p.id AND p.user_id = t.user_id
+                   WHERE t.user_id = ?
+                     AND t.kind = 'sale'
+                     AND DATE(t.created_at) >= DATE('now', ? || ' days')
+                   GROUP BY p.name
+                   ORDER BY count DESC
+                   LIMIT 5""",
+                (uid, f"-{days}"),
+            ).fetchall()
 
-        # Top debtors by current balance (this user only).
-        top_debtors = conn.execute(
-            "SELECT name, balance FROM customers "
-            "WHERE user_id = ? AND balance > 0 "
-            "ORDER BY balance DESC LIMIT 5",
-            (uid,),
-        ).fetchall()
+            # Top debtors by current balance (this user only).
+            top_debtors = conn.execute(
+                "SELECT name, balance FROM customers "
+                "WHERE user_id = ? AND balance > 0 "
+                "ORDER BY balance DESC LIMIT 5",
+                (uid,),
+            ).fetchall()
+
+    except Exception:
+        # F-06: never expose raw DB error details to the caller.
+        raise HTTPException(
+            status_code=500,
+            detail="An internal error occurred while generating the report.",
+        )
 
     return {
         "days":           days,

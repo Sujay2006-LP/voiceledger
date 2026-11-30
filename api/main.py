@@ -309,7 +309,7 @@ def confirm(req: ConfirmRequest, user: dict = Depends(auth.get_current_user)):
             status      = draft.get("status") or "paid",
         )
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Database error: {e}")
+        raise HTTPException(status_code=500, detail="An internal error occurred while saving the transaction.")
 
     # Return fresh state so the UI can update without a separate /state call.
     return {"kind": "saved", "state": _build_state(uid)}

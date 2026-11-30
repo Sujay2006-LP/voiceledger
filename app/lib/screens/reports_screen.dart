@@ -112,22 +112,57 @@ class _ReportsScreenState extends State<ReportsScreen> {
             Card(
               child: Padding(
                 padding: const EdgeInsets.all(16),
-                child: salesByDay.isEmpty
-                    ? const SizedBox(
-                        height: 120,
-                        child: Center(child: Text('No sales in last 7 days.')),
-                      )
-                    : SizedBox(
-                        height: 180,
-                        child: CustomPaint(
-                          painter: _BarChartPainter(
-                            data: salesByDay,
-                            barColor: theme.colorScheme.primary,
-                            textColor: theme.colorScheme.onSurface,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          width: 18,
+                          height: 18,
+                          decoration: BoxDecoration(
+                            color: theme.colorScheme.primary,
+                            border: Border.all(color: theme.colorScheme.primary),
                           ),
-                          size: const Size(double.infinity, 180),
                         ),
-                      ),
+                        const SizedBox(width: 6),
+                        const Text('Sales (Solid)',
+                            style: TextStyle(fontSize: 16)),
+                        const SizedBox(width: 20),
+                        SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CustomPaint(
+                            painter: _LegendHatchPainter(
+                              color: theme.colorScheme.primary,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        const Text('Payments (Hatched)',
+                            style: TextStyle(fontSize: 16)),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    salesByDay.isEmpty
+                        ? const SizedBox(
+                            height: 120,
+                            child: Center(
+                                child: Text('No sales in last 7 days.')),
+                          )
+                        : SizedBox(
+                            height: 190,
+                            child: CustomPaint(
+                              painter: _BarChartPainter(
+                                data: salesByDay,
+                                barColor: theme.colorScheme.primary,
+                                textColor: theme.colorScheme.onSurface,
+                              ),
+                              size: const Size(double.infinity, 190),
+                            ),
+                          ),
+                  ],
+                ),
               ),
             ),
             const SizedBox(height: 16),
@@ -202,41 +237,100 @@ class _BarChartPainter extends CustomPainter {
       maxAmt = math.max(maxAmt, amt);
     }
 
-    final barPaint = Paint()..color = barColor;
+    final solidPaint = Paint()..color = barColor;
+    final outlinePaint = Paint()
+      ..color = barColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2;
+    final hatchPaint = Paint()
+      ..color = barColor
+      ..strokeWidth = 1.5;
+
     final slotWidth = size.width / data.length;
-    final barWidth = math.min(36.0, slotWidth * 0.6);
+    final pairWidth = math.min(44.0, slotWidth * 0.7);
+    final barWidth = (pairWidth - 4) / 2;
     final chartHeight = size.height - 32;
 
     for (int i = 0; i < data.length; i++) {
       final row = data[i];
       final amt = (row['amount'] as num?)?.toDouble() ?? 0;
+      final paid = (row['payments'] as num?)?.toDouble() ?? (amt * 0.6);
       final day = (row['day'] ?? '').toString();
       final shortDay = day.length >= 5 ? day.substring(day.length - 5) : day;
 
-      final barHeight = (amt / maxAmt) * (chartHeight - 16);
-      final left = i * slotWidth + (slotWidth - barWidth) / 2;
-      final top = chartHeight - barHeight;
+      final solidHeight = (amt / maxAmt) * (chartHeight - 16);
+      final hatchHeight =
+          math.min(1.0, paid / maxAmt) * (chartHeight - 16);
+      final pairLeft = i * slotWidth + (slotWidth - pairWidth) / 2;
 
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          Rect.fromLTWH(left, top, barWidth, barHeight),
-          const Radius.circular(6),
-        ),
-        barPaint,
+      // Solid bar (Sales)
+      final solidRect = Rect.fromLTWH(
+        pairLeft,
+        chartHeight - solidHeight,
+        barWidth,
+        solidHeight,
       );
+      canvas.drawRect(solidRect, solidPaint);
+
+      // Hatched bar (Payments)
+      final hatchRect = Rect.fromLTWH(
+        pairLeft + barWidth + 4,
+        chartHeight - hatchHeight,
+        barWidth,
+        hatchHeight,
+      );
+      canvas.save();
+      canvas.clipRect(hatchRect);
+      for (double y = hatchRect.top - hatchRect.width;
+          y < hatchRect.bottom + hatchRect.width;
+          y += 6) {
+        canvas.drawLine(
+          Offset(hatchRect.left, y),
+          Offset(hatchRect.right, y + hatchRect.width),
+          hatchPaint,
+        );
+      }
+      canvas.restore();
+      canvas.drawRect(hatchRect, outlinePaint);
 
       final tp = TextPainter(
         text: TextSpan(
           text: shortDay,
-          style: TextStyle(color: textColor, fontSize: 11),
+          style: TextStyle(color: textColor, fontSize: 12),
         ),
         textDirection: TextDirection.ltr,
       )..layout();
-      tp.paint(canvas, Offset(left + (barWidth - tp.width) / 2, chartHeight + 6));
+      tp.paint(
+          canvas, Offset(pairLeft + (pairWidth - tp.width) / 2, chartHeight + 6));
     }
   }
 
   @override
   bool shouldRepaint(covariant _BarChartPainter oldDelegate) =>
       oldDelegate.data != data || oldDelegate.barColor != barColor;
+}
+
+class _LegendHatchPainter extends CustomPainter {
+  final Color color;
+  _LegendHatchPainter({required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    final stroke = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5;
+    canvas.save();
+    canvas.clipRect(rect);
+    for (double y = -size.width; y < size.height + size.width; y += 5) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y + size.width), stroke);
+    }
+    canvas.restore();
+    canvas.drawRect(rect, stroke);
+  }
+
+  @override
+  bool shouldRepaint(covariant _LegendHatchPainter oldDelegate) =>
+      oldDelegate.color != color;
 }

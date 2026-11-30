@@ -18,41 +18,57 @@
 
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
-  <meta name="description" content="A new Flutter project.">
-
-  <!--
-    Uncomment the tag below to lay the app out underneath the parts of the
-    screen that the device obstructs, such as a display cutout, the rounded
-    corners of the screen, or a home indicator.
-
-    Without it, the browser keeps the app clear of them, and `SafeArea` and
-    `MediaQuery.paddingOf` report no padding. With it, the app covers the whole
-    screen, and it is up to the app to keep its own content out of the way,
-    which is what `SafeArea` is for.
-  -->
-  <!-- <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"> -->
+  <meta name="description" content="Voice-first kirana shop ledger with Dora.">
+  <meta name="theme-color" content="#000000">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 
   <!-- iOS meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="voiceledger">
+  <meta name="apple-mobile-web-app-title" content="VoiceLedger">
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
 
   <!-- Favicon -->
   <link rel="icon" type="image/png" href="favicon.png"/>
 
-  <title>voiceledger</title>
+  <title>VoiceLedger</title>
   <link rel="manifest" href="manifest.json">
 </head>
 <body>
-  <!--
-    You can customize the "flutter_bootstrap.js" script.
-    This is useful to provide a custom configuration to the Flutter loader
-    or to give the user feedback during the initialization process.
-
-    For more details:
-    * https://docs.flutter.dev/platform-integration/web/initialization
-  -->
+  <!-- Subtle PWA install hint (shown when browser fires beforeinstallprompt) -->
+  <div id="vl-install-hint" style="display:none;position:fixed;bottom:16px;right:16px;z-index:9999;background:#000000;color:#FFFFFF;border:2px solid #FFFFFF;border-radius:12px;padding:12px 16px;font-family:sans-serif;font-size:16px;align-items:center;gap:12px;">
+    <span>Install VoiceLedger app</span>
+    <button id="vl-install-btn" style="background:#FFFFFF;color:#000000;border:none;border-radius:8px;padding:8px 14px;font-weight:bold;font-size:16px;cursor:pointer;">Install</button>
+    <button id="vl-install-dismiss" aria-label="Dismiss" style="background:transparent;color:#FFFFFF;border:1px solid #FFFFFF;border-radius:8px;padding:8px 10px;font-size:16px;cursor:pointer;">✕</button>
+  </div>
+  <script>
+    (function () {
+      var deferredPrompt = null;
+      var bar = document.getElementById('vl-install-hint');
+      var btn = document.getElementById('vl-install-btn');
+      var dismiss = document.getElementById('vl-install-dismiss');
+      window.addEventListener('beforeinstallprompt', function (e) {
+        e.preventDefault();
+        deferredPrompt = e;
+        if (bar) bar.style.display = 'flex';
+      });
+      if (btn) {
+        btn.addEventListener('click', function () {
+          if (!deferredPrompt) return;
+          deferredPrompt.prompt();
+          deferredPrompt.userChoice.finally(function () {
+            deferredPrompt = null;
+            if (bar) bar.style.display = 'none';
+          });
+        });
+      }
+      if (dismiss) {
+        dismiss.addEventListener('click', function () {
+          if (bar) bar.style.display = 'none';
+        });
+      }
+    })();
+  </script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>

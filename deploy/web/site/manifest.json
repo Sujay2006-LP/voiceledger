@@ -1,11 +1,11 @@
 {
-    "name": "voiceledger",
-    "short_name": "voiceledger",
+    "name": "VoiceLedger",
+    "short_name": "VoiceLedger",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#FFFFFF",
+    "theme_color": "#000000",
+    "description": "Voice-first kirana shop ledger with Dora.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

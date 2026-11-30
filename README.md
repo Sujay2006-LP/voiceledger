@@ -89,6 +89,23 @@ cd app
 flutter build ios
 ```
 
+## PWA Install (Browser / Phone)
+
+VoiceLedger ships as an installable Progressive Web App (`app/web/manifest.json` + service worker):
+1. Start the stack (`docker compose up --build`) and open `http://localhost:3000` (or your LAN IP / HTTPS origin).
+2. On **Chrome / Edge (Desktop or Android)**: click the **Install** prompt at the bottom-right (or the browser address bar's install icon) to add VoiceLedger as a standalone app.
+3. On **iOS Safari**: tap **Share → Add to Home Screen**.
+
+## Phone LAN Setup (Testing on a Real Phone)
+
+To use VoiceLedger from a phone on the same Wi-Fi network as your computer:
+1. Find your computer's local IPv4 address (e.g. `192.168.1.42` via `ipconfig` on Windows or `ifconfig` on macOS/Linux).
+2. Ensure Docker is running (`docker compose up --build`) and Windows Firewall allows inbound TCP on port `3000`.
+3. Open `http://<YOUR_PC_IP>:3000` in your phone's browser.
+   - Note: Most mobile browsers restrict Web Speech API microphone access on plain `http://` non-localhost origins. For full mic/speech on a phone over LAN, either:
+     - Use an HTTPS reverse proxy (e.g. Caddy/ngrok/Tailscale) in front of port `3000`, **or**
+     - Build and install the Android APK (`flutter build apk --debug`) and point `ApiService._base` in `app/lib/services/api_service.dart` to `http://<YOUR_PC_IP>:3000` (cleartext LAN traffic is enabled in `AndroidManifest.xml` and `Info.plist`).
+
 ## Retraining the NLP Models
 
 The API loads two trained models from `api/models/`:

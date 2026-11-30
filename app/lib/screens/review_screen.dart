@@ -154,6 +154,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
   }
 
   Widget _row(String label, String value) {
+    final theme = Theme.of(context);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(
@@ -161,14 +162,17 @@ class _ReviewScreenState extends State<ReviewScreen> {
         children: [
           Text(
             label,
-            style: const TextStyle(fontSize: 18, color: Colors.black54),
+            style: TextStyle(
+              fontSize: 18,
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
           ),
           Text(
             value,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 20,
               fontWeight: FontWeight.bold,
-              color: Colors.black,
+              color: theme.colorScheme.onSurface,
             ),
           ),
         ],
@@ -178,6 +182,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     final isPayment = _draft['intent'] == 'payment';
 
     return Scaffold(
@@ -189,17 +194,34 @@ class _ReviewScreenState extends State<ReviewScreen> {
           children: [
             if (_listeningConfirm)
               Container(
-                padding: const EdgeInsets.all(12),
+                padding: const EdgeInsets.all(14),
                 margin: const EdgeInsets.only(bottom: 16),
                 decoration: BoxDecoration(
-                  color: Colors.green.shade100,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: Colors.green.shade800),
+                  color: theme.colorScheme.primaryContainer,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: theme.colorScheme.primary,
+                    width: 2,
+                  ),
                 ),
-                child: const Text(
-                  'Listening (8s): Say "haan" to confirm or "nahi" to cancel',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.hearing,
+                        color: theme.colorScheme.onPrimaryContainer),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        'Listening (8s): Say "haan" to confirm or "nahi" to cancel',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                          color: theme.colorScheme.onPrimaryContainer,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             Card(
@@ -213,18 +235,21 @@ class _ReviewScreenState extends State<ReviewScreen> {
                             decoration:
                                 const InputDecoration(labelText: 'Customer'),
                           ),
+                          const SizedBox(height: 12),
                           if (!isPayment) ...[
                             TextField(
                               controller: _itemCtrl,
                               decoration:
                                   const InputDecoration(labelText: 'Item'),
                             ),
+                            const SizedBox(height: 12),
                             TextField(
                               controller: _qtyCtrl,
                               keyboardType: TextInputType.number,
                               decoration:
                                   const InputDecoration(labelText: 'Qty'),
                             ),
+                            const SizedBox(height: 12),
                           ],
                           TextField(
                             controller: _amountCtrl,
@@ -232,6 +257,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
                             decoration:
                                 const InputDecoration(labelText: 'Amount (₹)'),
                           ),
+                          const SizedBox(height: 12),
                           TextField(
                             controller: _statusCtrl,
                             decoration: const InputDecoration(
@@ -242,22 +268,47 @@ class _ReviewScreenState extends State<ReviewScreen> {
                     : Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Text(
-                            isPayment ? 'PAYMENT' : 'SALE',
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.bold,
-                              color: Colors.orange.shade900,
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: theme.colorScheme.primaryContainer,
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                  color: theme.colorScheme.outline, width: 1.5),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  isPayment
+                                      ? Icons.payments_outlined
+                                      : Icons.shopping_bag_outlined,
+                                  size: 20,
+                                  color: theme.colorScheme.onPrimaryContainer,
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  isPayment ? 'PAYMENT' : 'SALE',
+                                  style: TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.bold,
+                                    color: theme.colorScheme.onPrimaryContainer,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
-                          const Divider(),
+                          const Divider(height: 24),
                           _row('Customer', '${_draft['customer'] ?? '-'}'),
-                          _row('Item', isPayment ? 'Payment' : '${_draft['item'] ?? '-'}'),
+                          _row('Item',
+                              isPayment ? 'Payment' : '${_draft['item'] ?? '-'}'),
                           _row(
                             'Qty',
                             isPayment
                                 ? '-'
-                                : '${_draft['qty'] ?? '-'} ${_draft['unit'] ?? ''}'.trim(),
+                                : '${_draft['qty'] ?? '-'} ${_draft['unit'] ?? ''}'
+                                    .trim(),
                           ),
                           _row('Amount', '₹${_draft['amount'] ?? '-'}'),
                           _row('Status', '${_draft['status'] ?? 'paid'}'),
@@ -269,10 +320,6 @@ class _ReviewScreenState extends State<ReviewScreen> {
             SizedBox(
               height: 56,
               child: ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.green.shade800,
-                  foregroundColor: Colors.white,
-                ),
                 onPressed: _confirm,
                 icon: const Icon(Icons.check_circle),
                 label: const Text(
@@ -302,10 +349,9 @@ class _ReviewScreenState extends State<ReviewScreen> {
             const SizedBox(height: 12),
             SizedBox(
               height: 56,
-              child: TextButton.icon(
-                style: TextButton.styleFrom(foregroundColor: Colors.red.shade800),
+              child: OutlinedButton.icon(
                 onPressed: _cancel,
-                icon: const Icon(Icons.cancel),
+                icon: const Icon(Icons.cancel_outlined),
                 label: const Text('Cancel', style: TextStyle(fontSize: 18)),
               ),
             ),

@@ -71,6 +71,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
         ? rawOptions.map((e) => e.toString()).toList()
         : <String>[];
 
+    final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(title: const Text('Clarify')),
       body: SingleChildScrollView(
@@ -79,16 +80,25 @@ class _QuestionScreenState extends State<QuestionScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Card(
-              color: Colors.amber.shade50,
+              color: theme.colorScheme.primaryContainer,
               child: Padding(
                 padding: const EdgeInsets.all(20),
-                child: Text(
-                  question,
-                  style: const TextStyle(
-                    fontSize: 24,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.black,
-                  ),
+                child: Row(
+                  children: [
+                    Icon(Icons.help_outline,
+                        size: 28, color: theme.colorScheme.onPrimaryContainer),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        question,
+                        style: TextStyle(
+                          fontSize: 22,
+                          fontWeight: FontWeight.bold,
+                          color: theme.colorScheme.onPrimaryContainer,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),

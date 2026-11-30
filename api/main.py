@@ -73,6 +73,14 @@ class ConfirmRequest(BaseModel):
     draft: dict = Field(..., description="The draft to persist.")
 
 
+class ResetRequest(BaseModel):
+    # F-13: Callers must explicitly pass confirm=true to prevent accidental resets.
+    confirm: bool = Field(
+        False,
+        description="Must be true to execute the reset. Prevents accidental data loss.",
+    )
+
+
 # ---------------------------------------------------------------------------
 # 1. Health check
 # ---------------------------------------------------------------------------
@@ -359,12 +367,20 @@ def _build_state(user_id: int) -> dict:
 # ---------------------------------------------------------------------------
 
 @app.post("/api/reset")
-def reset(user: dict = Depends(auth.require_owner)):
+def reset(req: ResetRequest, user: dict = Depends(auth.require_owner)):
     """
     Wipe all transactions / voice_logs and restore the original seed data
     for the authenticated owner's account only.
     Requires owner role. Users table is intentionally preserved.
     Useful for hackathon demos and integration tests.
+
+    F-13: The request body must contain {"confirm": true} to protect against
+    accidental invocation (e.g. a stray curl command or a UI bug).
     """
+    if not req.confirm:
+        raise HTTPException(
+            status_code=400,
+            detail="Destructive operation requires {\"confirm\": true} in the request body.",
+        )
     db.reset_db(user["id"])
     return {"kind": "reset", "message": "Database restored to seed data."}

@@ -344,6 +344,10 @@ def client():
     Auth note: since all endpoints now require a Bearer token, this fixture
     also creates a demo owner and returns an augmented client helper that
     automatically injects the token into every request.
+
+    F-07: The fixture captures the demo user's actual user_id (from /api/auth/me
+    or the login response) and stores it as c._user_id so that tests can pass
+    it explicitly to db_module helpers instead of assuming user_id=1.
     """
     import db as db_module
     import db_auth as db_auth_module
@@ -365,6 +369,9 @@ def client():
         token = resp.json()["token"]
         # Attach the token to the client via a simple wrapper attribute.
         c._auth_headers = {"Authorization": f"Bearer {token}"}
+        # F-07: capture the actual user_id from the login/me response.
+        me_resp = c.get("/api/auth/me", headers=c._auth_headers)
+        c._user_id = me_resp.json()["id"]
         yield c
 
     os.unlink(tmp_path)
@@ -382,14 +389,15 @@ class TestInterpretDoesNotWrite:
         We read balances before and after the call and assert they are identical.
         """
         import db as db_module
+        uid = client._user_id  # F-07: use fixture's actual user_id
 
-        before = {c["name"]: c["balance"] for c in db_module.get_all_customers()}
+        before = {c["name"]: c["balance"] for c in db_module.get_all_customers(uid)}
 
         # Post a realistic sale command (with auth token).
         client.post("/api/interpret", json={"text": "Ramesh ko 2 kg rice diya baaki"},
                     headers=client._auth_headers)
 
-        after = {c["name"]: c["balance"] for c in db_module.get_all_customers()}
+        after = {c["name"]: c["balance"] for c in db_module.get_all_customers(uid)}
         assert before == after, (
             "/api/interpret must not modify customer balances"
         )
@@ -397,13 +405,14 @@ class TestInterpretDoesNotWrite:
     def test_interpret_does_not_change_stock(self, client):
         """Similarly, stock must not be deducted by /api/interpret."""
         import db as db_module
+        uid = client._user_id  # F-07: use fixture's actual user_id
 
-        before = {p["name"]: p["stock"] for p in db_module.get_all_products()}
+        before = {p["name"]: p["stock"] for p in db_module.get_all_products(uid)}
 
         client.post("/api/interpret", json={"text": "Suresh ne 5 kg sugar liya paid"},
                     headers=client._auth_headers)
 
-        after = {p["name"]: p["stock"] for p in db_module.get_all_products()}
+        after = {p["name"]: p["stock"] for p in db_module.get_all_products(uid)}
         assert before == after, (
             "/api/interpret must not modify product stock"
         )
@@ -421,9 +430,10 @@ class TestConfirmChangesDB:
           • Ramesh's balance should increase by amount.
         """
         import db as db_module
+        uid = client._user_id  # F-07: use fixture's actual user_id
 
-        before_cust = db_module.get_customer_by_name("Ramesh")
-        before_prod = db_module.get_product_by_name("rice")
+        before_cust = db_module.get_customer_by_name("Ramesh", uid)
+        before_prod = db_module.get_product_by_name("rice", uid)
 
         draft = {
             "intent":   "sale",
@@ -440,8 +450,8 @@ class TestConfirmChangesDB:
         data = resp.json()
         assert data["kind"] == "saved"
 
-        after_cust = db_module.get_customer_by_name("Ramesh")
-        after_prod = db_module.get_product_by_name("rice")
+        after_cust = db_module.get_customer_by_name("Ramesh", uid)
+        after_prod = db_module.get_product_by_name("rice", uid)
 
         assert after_prod["stock"] == before_prod["stock"] - 2.0, (
             "Stock must decrease by qty after a sale"
@@ -453,9 +463,10 @@ class TestConfirmChangesDB:
     def test_confirm_payment_decreases_balance(self, client):
         """A payment draft must reduce the customer's balance."""
         import db as db_module
+        uid = client._user_id  # F-07: use fixture's actual user_id
 
         # Get the balance after the previous test (which added 160).
-        before = db_module.get_customer_by_name("Ramesh")
+        before = db_module.get_customer_by_name("Ramesh", uid)
 
         draft = {
             "intent":   "payment",
@@ -470,7 +481,7 @@ class TestConfirmChangesDB:
                            headers=client._auth_headers)
         assert resp.status_code == 200
 
-        after = db_module.get_customer_by_name("Ramesh")
+        after = db_module.get_customer_by_name("Ramesh", uid)
         assert after["balance"] == before["balance"] - 100.0, (
             "Balance must decrease by amount after a payment"
         )
@@ -478,9 +489,10 @@ class TestConfirmChangesDB:
     def test_confirm_sale_paid_does_not_change_balance(self, client):
         """A 'paid' sale should deduct stock but NOT change the balance."""
         import db as db_module
+        uid = client._user_id  # F-07: use fixture's actual user_id
 
-        before_cust = db_module.get_customer_by_name("Suresh")
-        before_prod = db_module.get_product_by_name("sugar")
+        before_cust = db_module.get_customer_by_name("Suresh", uid)
+        before_prod = db_module.get_product_by_name("sugar", uid)
 
         draft = {
             "intent":   "sale",
@@ -495,8 +507,8 @@ class TestConfirmChangesDB:
                            headers=client._auth_headers)
         assert resp.status_code == 200
 
-        after_cust = db_module.get_customer_by_name("Suresh")
-        after_prod = db_module.get_product_by_name("sugar")
+        after_cust = db_module.get_customer_by_name("Suresh", uid)
+        after_prod = db_module.get_product_by_name("sugar", uid)
 
         assert after_prod["stock"] == before_prod["stock"] - 1.0
         # Paid sale must NOT affect balance.

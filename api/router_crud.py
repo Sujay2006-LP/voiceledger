@@ -213,11 +213,14 @@ def update_product(
     product = db.get_product_by_id(pid, uid)
     if not product:
         raise HTTPException(status_code=404, detail="Product not found.")
+    # F-11: Strict allowlist prevents any non-approved column from reaching the SQL.
+    _PRODUCT_UPDATE_ALLOWED = frozenset({"name", "unit", "price", "stock"})
     updates = {}
     if req.name  is not None: updates["name"]  = req.name
     if req.unit  is not None: updates["unit"]  = req.unit
     if req.price is not None: updates["price"] = req.price
     if req.stock is not None: updates["stock"] = req.stock
+    updates = {k: v for k, v in updates.items() if k in _PRODUCT_UPDATE_ALLOWED}
     if not updates:
         return product
     set_clause = ", ".join(f"{k} = ?" for k in updates)

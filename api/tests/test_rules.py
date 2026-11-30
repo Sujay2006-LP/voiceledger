@@ -340,8 +340,12 @@ def client():
     Set up a TestClient against the FastAPI app using a temporary SQLite file.
     The 'module' scope means the DB is shared across all integration tests
     in this class (order matters for the balance / stock mutation tests).
+
+    Auth tables are also initialised so the demo account (demo/demo1234) is
+    seeded and integration tests can obtain a valid Bearer token.
     """
     import db as db_module
+    import db_auth as db_auth_module
     from fastapi.testclient import TestClient
     from main import app
 
@@ -351,11 +355,26 @@ def client():
 
     db_module.DB_PATH = tmp_path
     db_module.init_db()
+    db_auth_module.init_auth_tables()   # seeds demo/demo1234 owner account
 
     with TestClient(app) as c:
         yield c
 
     os.unlink(tmp_path)
+
+
+@pytest.fixture(scope="module")
+def auth_token(client):
+    """
+    Log in as the seeded demo owner once per module and return the Bearer token.
+    All integration tests that call protected endpoints share this token.
+    """
+    resp = client.post(
+        "/api/auth/login",
+        json={"username": "demo", "password": "demo1234"},
+    )
+    assert resp.status_code == 200, f"Login failed during test setup: {resp.text}"
+    return resp.json()["token"]
 
 
 class TestInterpretDoesNotWrite:
@@ -364,30 +383,50 @@ class TestInterpretDoesNotWrite:
     It may only append to voice_logs (which we don't check here — it's internal).
     """
 
-    def test_interpret_does_not_change_balance(self, client):
+    def test_interpret_does_not_change_balance(self, client, auth_token):
         """
         Posting a sale transcript to /api/interpret should NOT alter any balance.
-        We read balances before and after the call and assert they are identical.
+        We read balances before and after the call and assert:
+          1. The endpoint returns HTTP 200 (authenticated call accepted).
+          2. No customer balance changed (interpret is read-only for shop data).
         """
         import db as db_module
 
         before = {c["name"]: c["balance"] for c in db_module.get_all_customers()}
 
-        # Post a realistic sale command.
-        client.post("/api/interpret", json={"text": "Ramesh ko 2 kg rice diya baaki"})
+        # Post a realistic sale command with a valid Bearer token.
+        resp = client.post(
+            "/api/interpret",
+            json={"text": "Ramesh ko 2 kg rice diya baaki"},
+            headers={"Authorization": f"Bearer {auth_token}"},
+        )
+        assert resp.status_code == 200, (
+            f"/api/interpret must return 200 for an authenticated request, "
+            f"got {resp.status_code}: {resp.text}"
+        )
 
         after = {c["name"]: c["balance"] for c in db_module.get_all_customers()}
         assert before == after, (
             "/api/interpret must not modify customer balances"
         )
 
-    def test_interpret_does_not_change_stock(self, client):
-        """Similarly, stock must not be deducted by /api/interpret."""
+    def test_interpret_does_not_change_stock(self, client, auth_token):
+        """Similarly, stock must not be deducted by /api/interpret.
+        Also asserts the endpoint returns HTTP 200 for an authenticated request.
+        """
         import db as db_module
 
         before = {p["name"]: p["stock"] for p in db_module.get_all_products()}
 
-        client.post("/api/interpret", json={"text": "Suresh ne 5 kg sugar liya paid"})
+        resp = client.post(
+            "/api/interpret",
+            json={"text": "Suresh ne 5 kg sugar liya paid"},
+            headers={"Authorization": f"Bearer {auth_token}"},
+        )
+        assert resp.status_code == 200, (
+            f"/api/interpret must return 200 for an authenticated request, "
+            f"got {resp.status_code}: {resp.text}"
+        )
 
         after = {p["name"]: p["stock"] for p in db_module.get_all_products()}
         assert before == after, (
@@ -400,7 +439,9 @@ class TestConfirmChangesDB:
     /api/confirm must atomically update stock and balance.
     """
 
-    def test_confirm_sale_baaki_increases_balance_and_decreases_stock(self, client):
+    def test_confirm_sale_baaki_increases_balance_and_decreases_stock(
+        self, client, auth_token
+    ):
         """
         Confirm a 'sale + baaki' draft:
           • rice stock should decrease by qty.
@@ -420,7 +461,11 @@ class TestConfirmChangesDB:
             "amount":   160.0,
             "status":   "baaki",
         }
-        resp = client.post("/api/confirm", json={"draft": draft})
+        resp = client.post(
+            "/api/confirm",
+            json={"draft": draft},
+            headers={"Authorization": f"Bearer {auth_token}"},
+        )
         assert resp.status_code == 200
         data = resp.json()
         assert data["kind"] == "saved"
@@ -435,7 +480,7 @@ class TestConfirmChangesDB:
             "Balance must increase by amount for a baaki sale"
         )
 
-    def test_confirm_payment_decreases_balance(self, client):
+    def test_confirm_payment_decreases_balance(self, client, auth_token):
         """A payment draft must reduce the customer's balance."""
         import db as db_module
 
@@ -451,7 +496,11 @@ class TestConfirmChangesDB:
             "amount":   100.0,
             "status":   None,
         }
-        resp = client.post("/api/confirm", json={"draft": draft})
+        resp = client.post(
+            "/api/confirm",
+            json={"draft": draft},
+            headers={"Authorization": f"Bearer {auth_token}"},
+        )
         assert resp.status_code == 200
 
         after = db_module.get_customer_by_name("Ramesh")
@@ -459,7 +508,7 @@ class TestConfirmChangesDB:
             "Balance must decrease by amount after a payment"
         )
 
-    def test_confirm_sale_paid_does_not_change_balance(self, client):
+    def test_confirm_sale_paid_does_not_change_balance(self, client, auth_token):
         """A 'paid' sale should deduct stock but NOT change the balance."""
         import db as db_module
 
@@ -475,7 +524,11 @@ class TestConfirmChangesDB:
             "amount":   45.0,
             "status":   "paid",
         }
-        resp = client.post("/api/confirm", json={"draft": draft})
+        resp = client.post(
+            "/api/confirm",
+            json={"draft": draft},
+            headers={"Authorization": f"Bearer {auth_token}"},
+        )
         assert resp.status_code == 200
 
         after_cust = db_module.get_customer_by_name("Suresh")
@@ -493,7 +546,7 @@ class TestConfirmRejectsIncompleteDraft:
     /api/confirm must reject drafts that are still missing required fields.
     """
 
-    def test_reject_draft_missing_status(self, client):
+    def test_reject_draft_missing_status(self, client, auth_token):
         """A sale draft with no status should be rejected with HTTP 422."""
         draft = {
             "intent":   "sale",
@@ -504,12 +557,16 @@ class TestConfirmRejectsIncompleteDraft:
             "amount":   30.0,
             "status":   None,   # ← missing!
         }
-        resp = client.post("/api/confirm", json={"draft": draft})
+        resp = client.post(
+            "/api/confirm",
+            json={"draft": draft},
+            headers={"Authorization": f"Bearer {auth_token}"},
+        )
         assert resp.status_code == 422, (
             "/api/confirm must return 422 when status is missing"
         )
 
-    def test_reject_draft_missing_customer(self, client):
+    def test_reject_draft_missing_customer(self, client, auth_token):
         """A draft with no customer must also be rejected."""
         draft = {
             "intent":   "sale",
@@ -520,10 +577,14 @@ class TestConfirmRejectsIncompleteDraft:
             "amount":   80.0,
             "status":   "paid",
         }
-        resp = client.post("/api/confirm", json={"draft": draft})
+        resp = client.post(
+            "/api/confirm",
+            json={"draft": draft},
+            headers={"Authorization": f"Bearer {auth_token}"},
+        )
         assert resp.status_code == 422
 
-    def test_reject_draft_missing_amount(self, client):
+    def test_reject_draft_missing_amount(self, client, auth_token):
         """A draft with no amount must be rejected."""
         draft = {
             "intent":   "payment",
@@ -534,5 +595,9 @@ class TestConfirmRejectsIncompleteDraft:
             "amount":   None,   # ← missing!
             "status":   None,
         }
-        resp = client.post("/api/confirm", json={"draft": draft})
+        resp = client.post(
+            "/api/confirm",
+            json={"draft": draft},
+            headers={"Authorization": f"Bearer {auth_token}"},
+        )
         assert resp.status_code == 422

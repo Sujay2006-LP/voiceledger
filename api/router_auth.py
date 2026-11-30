@@ -25,7 +25,8 @@ Security rules enforced here:
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
-from typing import Optional
+from pydantic import field_validator
+from typing import Literal, Optional
 
 import auth
 import db_auth
@@ -56,12 +57,21 @@ class ChangePasswordRequest(BaseModel):
     new_password: str = Field(..., min_length=6, max_length=200)
 
 
+# A-04: Valid enum values for settings fields.
+_VALID_LANGUAGES = {"en", "hi", "kn", "ta"}
+_VALID_THEMES    = {"system", "light", "dark", "high_contrast"}
+
+
 class SettingsRequest(BaseModel):
-    language:     Optional[str]   = None   # 'en', 'hi', 'kn', 'ta'
+    # A-04: Enum-validated strings — Pydantic rejects unlisted values with 422.
+    language:     Optional[Literal["en", "hi", "kn", "ta"]] = None
     wake_enabled: Optional[bool]  = None
     strict_wake:  Optional[bool]  = None
-    speech_rate:  Optional[float] = None
-    theme:        Optional[str]   = None   # 'system','light','dark','high_contrast'
+    # A-04: Clamp speech_rate to a sensible audible range.
+    speech_rate:  Optional[float] = Field(None, ge=0.5, le=3.0)
+    theme:        Optional[Literal["system", "light", "dark", "high_contrast"]] = None
+    # A-04: wake_name is free text but must be a non-empty string <= 50 chars.
+    wake_name:    Optional[str]   = Field(None, min_length=1, max_length=50)
 
 
 # ---------------------------------------------------------------------------
@@ -277,5 +287,6 @@ def update_settings(
     if req.strict_wake  is not None: updates["strict_wake"]  = int(req.strict_wake)
     if req.speech_rate  is not None: updates["speech_rate"]  = req.speech_rate
     if req.theme        is not None: updates["theme"]        = req.theme
+    if req.wake_name    is not None: updates["wake_name"]    = req.wake_name
     result = db_auth.upsert_settings(user["id"], **updates)
     return result

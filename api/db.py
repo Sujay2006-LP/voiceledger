@@ -102,8 +102,26 @@ CREATE TABLE IF NOT EXISTS voice_logs (
 """
 
 
+# F-10: Strict allowlists prevent SQL-injection via _ensure_column.
+_ALLOWED_TABLES: frozenset[str] = frozenset(
+    {"customers", "products", "transactions", "voice_logs", "users", "sessions", "settings"}
+)
+_ALLOWED_COLUMNS: frozenset[str] = frozenset(
+    {"user_id", "onboarded", "wake_name"}
+)
+
+
 def _ensure_column(conn: sqlite3.Connection, table: str, col: str, ddl: str) -> None:
-    """Safely add a column to an existing table if it does not exist yet."""
+    """Safely add a column to an existing table if it does not exist yet.
+
+    Only tables in _ALLOWED_TABLES and columns in _ALLOWED_COLUMNS are
+    permitted.  Any other value raises ValueError immediately so that a
+    programmer mistake is caught at startup rather than silently injecting SQL.
+    """
+    if table not in _ALLOWED_TABLES:
+        raise ValueError(f"_ensure_column: table '{table}' is not in the allowlist.")
+    if col not in _ALLOWED_COLUMNS:
+        raise ValueError(f"_ensure_column: column '{col}' is not in the allowlist.")
     cols = [r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()]
     if col not in cols:
         conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")

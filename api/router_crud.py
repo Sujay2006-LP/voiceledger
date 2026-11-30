@@ -247,6 +247,11 @@ def delete_product(
     if not db.get_product_by_id(pid, uid):
         raise HTTPException(status_code=404, detail="Product not found.")
     with db.get_conn() as conn:
+        # A-11: Delete orphaned transaction rows first (same atomicity as delete_customer).
+        conn.execute(
+            "DELETE FROM transactions WHERE product_id = ? AND user_id = ?",
+            (pid, uid),
+        )
         conn.execute(
             "DELETE FROM products WHERE id = ? AND user_id = ?",
             (pid, uid),

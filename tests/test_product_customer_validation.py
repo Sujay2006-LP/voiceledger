@@ -54,9 +54,13 @@ def env():
         resp  = c.post("/api/auth/login",
                        json={"username": "demo", "password": "demo1234"})
         token = resp.json()["token"]
+        owner_headers = {"Authorization": f"Bearer {token}"}
+        # A-10: capture the real user_id instead of assuming id=1.
+        me = c.get("/api/auth/me", headers=owner_headers).json()
         yield {
-            "client": c,
-            "owner":  {"Authorization": f"Bearer {token}"},
+            "client":  c,
+            "owner":   owner_headers,
+            "user_id": me["id"],
         }
 
     os.unlink(tmp_path)
@@ -255,7 +259,8 @@ class TestCustomerBalanceValidation:
     def test_negative_balance_customer_not_created(self, env):
         """A rejected create must not insert a row."""
         import db as db_module
-        before_count = len(db_module.get_all_customers(user_id=1))
+        uid = env["user_id"]  # A-10: use the fixture's actual user_id
+        before_count = len(db_module.get_all_customers(uid))
 
         env["client"].post(
             "/api/customers",
@@ -263,7 +268,7 @@ class TestCustomerBalanceValidation:
             headers=env["owner"],
         )
 
-        after_count = len(db_module.get_all_customers(user_id=1))
+        after_count = len(db_module.get_all_customers(uid))
         assert after_count == before_count, (
             "Rejected create (negative balance) must not insert a row"
         )

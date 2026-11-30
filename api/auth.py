@@ -30,7 +30,7 @@ import db_auth  # the auth-specific DB helpers (users, sessions, settings)
 # Constants
 # ---------------------------------------------------------------------------
 
-PBKDF2_ITERATIONS = 200_000     # NIST recommends >= 210 000 for PBKDF2-SHA256
+PBKDF2_ITERATIONS = 210_000     # A-14: meets NIST SP 800-132 (2023) recommendation of >= 210 000
 SALT_BYTES        = 32          # bytes of random salt per user
 TOKEN_BYTES       = 32          # secrets.token_urlsafe(32) → 43 URL-safe chars
 SESSION_DAYS      = 7           # tokens expire after 7 days

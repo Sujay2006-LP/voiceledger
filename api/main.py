@@ -15,6 +15,8 @@ Design notes
 • /api/confirm does all writes in a single atomic DB transaction.
 • All business logic lives in rules.py; all DB access lives in db.py.
 • No API keys; the app is designed for LAN use in a kirana shop.
+• Every endpoint that touches shop data passes the authenticated user's ID
+  into the DB layer so each user's data is fully isolated.
 """
 
 from contextlib import asynccontextmanager
@@ -101,6 +103,7 @@ def interpret(req: InterpretRequest, user: dict = Depends(auth.get_current_user)
     THIS ENDPOINT NEVER MODIFIES CUSTOMERS, PRODUCTS OR TRANSACTIONS.
     It only appends a row to voice_logs.
     """
+    uid  = user["id"]   # authenticated user's ID — never trust the client for this
     text = req.text.strip()
 
     # --- Guard: empty transcript ---
@@ -113,13 +116,13 @@ def interpret(req: InterpretRequest, user: dict = Depends(auth.get_current_user)
         draft = dict(req.draft)   # defensive copy
 
         # Check for cancellation signals in the answer.
-        draft = rules.apply_answer(draft, req.field, text, db.get_all_products())
+        draft = rules.apply_answer(draft, req.field, text, db.get_all_products(uid))
         if draft.get("_cancel"):
             return {"kind": "error", "code": "cancelled"}
 
         # Re-run validation with updated draft.
-        customers = db.get_all_customers()
-        products  = db.get_all_products()
+        customers = db.get_all_customers(uid)
+        products  = db.get_all_products(uid)
         issue = rules.validate_draft(draft, customers, products)
         return {"kind": "draft", "draft": draft, "issue": issue}
 
@@ -129,8 +132,8 @@ def interpret(req: InterpretRequest, user: dict = Depends(auth.get_current_user)
     confidence = nlu_result["confidence"]
     slots      = nlu_result["slots"]
 
-    # Persist the voice log regardless of confidence.
-    db.log_voice(text, intent, confidence)
+    # Persist the voice log scoped to this user.
+    db.log_voice(text, intent, confidence, uid)
 
     # Guard: low confidence or unknown intent.
     if confidence is None or confidence < 0.6 or intent == "other":
@@ -139,20 +142,20 @@ def interpret(req: InterpretRequest, user: dict = Depends(auth.get_current_user)
     # --- Query intents — read-only DB lookups, return plain text answer ---
 
     if intent == "balance_query":
-        return _handle_balance_query(slots)
+        return _handle_balance_query(slots, uid)
 
     if intent == "stock_query":
-        return _handle_stock_query(slots)
+        return _handle_stock_query(slots, uid)
 
     if intent == "today_sales":
-        return _handle_today_sales()
+        return _handle_today_sales(uid)
 
     # --- Transactional intents (sale / payment) — build draft, validate ---
 
     if intent in ("sale", "payment"):
         draft     = rules.build_draft(intent, slots)
-        customers = db.get_all_customers()
-        products  = db.get_all_products()
+        customers = db.get_all_customers(uid)
+        products  = db.get_all_products(uid)
         issue     = rules.validate_draft(draft, customers, products)
         return {"kind": "draft", "draft": draft, "issue": issue}
 
@@ -164,14 +167,14 @@ def interpret(req: InterpretRequest, user: dict = Depends(auth.get_current_user)
 # Query helpers (called from interpret; no writes)
 # ---------------------------------------------------------------------------
 
-def _handle_balance_query(slots: dict) -> dict:
+def _handle_balance_query(slots: dict, user_id: int) -> dict:
     """
     Answer 'How much does [customer] owe?'
     If no customer is in the slots, list all customers with non-zero balances.
     """
     if "CUSTOMER" in slots:
         name = slots["CUSTOMER"].strip()
-        customer = db.get_customer_by_name(name)
+        customer = db.get_customer_by_name(name, user_id)
         if customer:
             bal = customer["balance"]
             if bal == 0:
@@ -180,13 +183,13 @@ def _handle_balance_query(slots: dict) -> dict:
                 answer = f"{customer['name']} owes you {bal:.0f} rupees."
             return {"kind": "query", "answer": answer}
         # Name not found — list everyone.
-        return {"kind": "query", "answer": _all_balances_text()}
-    return {"kind": "query", "answer": _all_balances_text()}
+        return {"kind": "query", "answer": _all_balances_text(user_id)}
+    return {"kind": "query", "answer": _all_balances_text(user_id)}
 
 
-def _all_balances_text() -> str:
-    """Return a readable summary of all non-zero customer balances."""
-    customers = db.get_all_customers()
+def _all_balances_text(user_id: int) -> str:
+    """Return a readable summary of all non-zero customer balances for this user."""
+    customers = db.get_all_customers(user_id)
     debtors = [c for c in customers if c["balance"] > 0]
     if not debtors:
         return "No pending balances."
@@ -194,7 +197,7 @@ def _all_balances_text() -> str:
     return "Pending balances — " + "; ".join(lines) + "."
 
 
-def _handle_stock_query(slots: dict) -> dict:
+def _handle_stock_query(slots: dict, user_id: int) -> dict:
     """
     Answer 'How much [item] is in stock?'
     If no item is specified, list all items with stock below 10 (low stock alert).
@@ -203,7 +206,7 @@ def _handle_stock_query(slots: dict) -> dict:
         raw_item = slots["ITEM"].strip().lower()
         # Apply alias table before looking up.
         canonical = rules.ITEM_ALIASES.get(raw_item, raw_item)
-        product = db.get_product_by_name(canonical)
+        product = db.get_product_by_name(canonical, user_id)
         if product:
             answer = (
                 f"{product['name'].title()} stock: "
@@ -212,16 +215,16 @@ def _handle_stock_query(slots: dict) -> dict:
             return {"kind": "query", "answer": answer}
 
     # No specific item — show low-stock alert.
-    low = db.get_low_stock_products(threshold=10)
+    low = db.get_low_stock_products(threshold=10, user_id=user_id)
     if not low:
         return {"kind": "query", "answer": "All items are well stocked."}
     lines = [f"{p['name'].title()} ({p['stock']} {p['unit']})" for p in low]
     return {"kind": "query", "answer": "Low stock: " + ", ".join(lines) + "."}
 
 
-def _handle_today_sales() -> dict:
-    """Return today's total sales amount and count."""
-    txns  = db.get_todays_transactions()
+def _handle_today_sales(user_id: int) -> dict:
+    """Return today's total sales amount and count for this user."""
+    txns  = db.get_todays_transactions(user_id)
     sales = [t for t in txns if t["kind"] == "sale"]
     total = sum(t["amount"] or 0 for t in sales)
     if not sales:
@@ -243,7 +246,7 @@ def confirm(req: ConfirmRequest, user: dict = Depends(auth.get_current_user)):
 
     Steps:
       1. Re-run validate_draft — reject if anything is still missing.
-      2. Look up customer and product IDs from their names.
+      2. Look up customer and product IDs from their names, scoped to this user.
       3. Call db.save_transaction_atomic, which:
          - Inserts the transaction row.
          - Deducts stock (if sale).
@@ -251,9 +254,10 @@ def confirm(req: ConfirmRequest, user: dict = Depends(auth.get_current_user)):
          All in one SQLite transaction; rolls back on any error.
       4. Return {kind:'saved', state} with fresh dashboard data.
     """
+    uid       = user["id"]
     draft     = dict(req.draft)
-    customers = db.get_all_customers()
-    products  = db.get_all_products()
+    customers = db.get_all_customers(uid)
+    products  = db.get_all_products(uid)
 
     # Re-validate on the server so the client can't skip questions.
     issue = rules.validate_draft(draft, customers, products)
@@ -271,8 +275,8 @@ def confirm(req: ConfirmRequest, user: dict = Depends(auth.get_current_user)):
     if draft.get("amount") is None:
         raise HTTPException(status_code=422, detail="amount is required")
 
-    # Resolve customer name → ID.
-    customer = db.get_customer_by_name(draft["customer"])
+    # Resolve customer name → ID, scoped to this user.
+    customer = db.get_customer_by_name(draft["customer"], uid)
     if not customer:
         raise HTTPException(status_code=404, detail=f"Customer '{draft['customer']}' not found")
 
@@ -280,14 +284,15 @@ def confirm(req: ConfirmRequest, user: dict = Depends(auth.get_current_user)):
     product    = None
     product_id = None
     if draft.get("item"):
-        product = db.get_product_by_name(draft["item"])
+        product = db.get_product_by_name(draft["item"], uid)
         if not product:
             raise HTTPException(status_code=404, detail=f"Product '{draft['item']}' not found")
         product_id = product["id"]
 
-    # Persist atomically.
+    # Persist atomically, scoped to this user.
     try:
         db.save_transaction_atomic(
+            user_id     = uid,
             kind        = draft["intent"],
             customer_id = customer["id"],
             product_id  = product_id,
@@ -299,7 +304,7 @@ def confirm(req: ConfirmRequest, user: dict = Depends(auth.get_current_user)):
         raise HTTPException(status_code=500, detail=f"Database error: {e}")
 
     # Return fresh state so the UI can update without a separate /state call.
-    return {"kind": "saved", "state": _build_state()}
+    return {"kind": "saved", "state": _build_state(uid)}
 
 
 # ---------------------------------------------------------------------------
@@ -317,16 +322,16 @@ def state(user: dict = Depends(auth.get_current_user)):
       • low_stock       — products with stock < 10
       • recent_txns     — last 10 transactions (newest first)
     """
-    return _build_state()
+    return _build_state(user["id"])
 
 
-def _build_state() -> dict:
+def _build_state(user_id: int) -> dict:
     """Assemble the state dict (shared by /state and /confirm responses)."""
-    customers    = db.get_all_customers()
-    products     = db.get_all_products()
-    todays_txns  = db.get_todays_transactions()
-    recent_txns  = db.get_recent_transactions(10)
-    low_stock    = db.get_low_stock_products(10)
+    customers    = db.get_all_customers(user_id)
+    products     = db.get_all_products(user_id)
+    todays_txns  = db.get_todays_transactions(user_id)
+    recent_txns  = db.get_recent_transactions(10, user_id)
+    low_stock    = db.get_low_stock_products(10, user_id)
 
     today_total   = sum(t["amount"] or 0 for t in todays_txns if t["kind"] == "sale")
     pending_total = sum(c["balance"] for c in customers)
@@ -348,9 +353,10 @@ def _build_state() -> dict:
 @app.post("/api/reset")
 def reset(user: dict = Depends(auth.require_owner)):
     """
-    Wipe all transactions / voice_logs and restore the original seed data.
+    Wipe all transactions / voice_logs and restore the original seed data
+    for the authenticated owner's account only.
     Requires owner role. Users table is intentionally preserved.
     Useful for hackathon demos and integration tests.
     """
-    db.reset_db()
+    db.reset_db(user["id"])
     return {"kind": "reset", "message": "Database restored to seed data."}
